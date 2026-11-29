@@ -1,0 +1,25 @@
+name: Configurer l’accueil et la Watchlist CAP
+on:
+  push:
+    branches: ['cap/accueil-watchlist']
+    paths: ['.github/workflows/cap-preview-launch.yml']
+permissions:
+  contents: read
+concurrency:
+  group: discord-member-access
+  cancel-in-progress: false
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Vérifier la syntaxe
+        run: python -m py_compile server/cap_preview_launch.py
+      - name: Appliquer et vérifier les salons dans Discord
+        env:
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+        run: python server/cap_preview_launch.py
