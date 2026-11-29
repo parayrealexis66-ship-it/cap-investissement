@@ -21,7 +21,7 @@ jobs:
         run: |
           import sys
           sys.path.insert(0,"server")
-          from member_access import api, BASE, GUILD, key, single, recent, VIEW, RULES
+          from member_access import api, BASE, GUILD, key, single, recent, VIEW, READ_ONLY_RULES, RULES
           flags = int(api("GET","/applications/@me").get("flags",0))
           print(f"Lecture des messages ordinaires autorisée={bool(flags & ((1 << 18) | (1 << 19)))}")
           channels = api("GET", BASE + "/channels")
@@ -48,7 +48,7 @@ jobs:
           for m in recent("/channels/" + welcome["id"] + "/messages"):
               if not m["author"].get("bot"):
                   participants.add(m["author"]["id"])
-              elif m["content"]==RULES:
+              elif m["content"] in (READ_ONLY_RULES, RULES):
                   route = "/channels/"+welcome["id"]+"/messages/"+m["id"]+"/reactions/%E2%9C%85?limit=100&after="
                   after = "0"
                   while True:

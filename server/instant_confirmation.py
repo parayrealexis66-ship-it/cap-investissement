@@ -5,7 +5,7 @@ import os
 
 import discord
 
-from member_access import ACCEPTED, RULES, key
+from member_access import ACCEPTED, READ_ONLY_RULES, RULES, key
 
 GUILD_ID = int(os.environ["GUILD"])
 log = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ class Confirmation(discord.ui.View):
                 raise RuntimeError("Rôle incompatible")
             await interaction.user.add_roles(role, reason="Règlement accepté dans Commencer ici")
         except (discord.HTTPException, RuntimeError):
-            await interaction.followup.send("Validation indisponible. Réponds au règlement avec « oui je confirme » en mentionnant le bot.", ephemeral=True)
+            await interaction.followup.send("Validation indisponible. Ajoute la réaction ✅ sous le règlement.", ephemeral=True)
             return
         await interaction.followup.send("Bienvenue ! Ton espace gratuit est ouvert. Tu peux rejoindre Échanges.", ephemeral=True)
 
@@ -86,7 +86,7 @@ class Client(discord.Client):
             raise RuntimeError("Serveur configuré indisponible")
         channel = unique_named(guild.text_channels, "commencer ici")
         async for message in channel.history(limit=None):
-            if message.author.id == self.user.id and message.content == RULES:
+            if message.author.id == self.user.id and message.content in (READ_ONLY_RULES, RULES):
                 self.welcome_id = channel.id
                 self.rules_id = message.id
                 await message.edit(view=Confirmation())

@@ -21,9 +21,10 @@ PREVIOUS_RULES = RULES
 RULES = RULES.replace("La validation est traitée périodiquement.", "Le bot vérifie les réponses environ toutes les 15 minutes. Dès que tu vois Échanges, ton accès gratuit est ouvert.").replace("**Espace abonné**", "Dans Mes achats, les captures et la rediffusion sont interdites.\n**Espace abonné**")
 OLD_RULES = RULES
 RULES = RULES[:RULES.index("Pour ouvrir l’espace gratuit")] + "Pour ouvrir Échanges, ajoute la réaction ✅ à ce règlement ou réponds en mentionnant le bot avec **oui je confirme** ou **j’ai lu et j’accepte**. La vérification a lieu environ toutes les 15 minutes."
+READ_ONLY_RULES = RULES[:RULES.index("Pour ouvrir Échanges")] + "Pour ouvrir Échanges, clique sur **J’ai lu et j’accepte** si le bouton est affiché. Sinon, ajoute la réaction ✅ sous ce règlement. Le bot traite aussi les réactions lors de ses vérifications automatiques."
 ACCEPTED = {"jeconfirme", "ouijeconfirme", "jailuetjaccepte"}
 FREE = {"echanges", "suggestions", "debuterenbourse", "annonces"}
-PREMIUM = {"analysesentreprises", "actualitesmarches", "presseetactu", "mesachats", "discussion", "psychologiedelinvestisseur", "vossucces", "vosflops"}
+PREMIUM = {"analysesentreprises", "actualitesmarches", "presseetactu", "mesachats", "discussion", "psychologiedelinvestisseur", "vossucces", "vosflops", "watchlist"}
 ALIASES = {"exchange":"echanges", "general":"echanges", "analyseentreprise":"analysesentreprises", "presseactu":"presseetactu", "psychologieinvestisseur":"psychologiedelinvestisseur"}
 
 def api(method, path, payload=None):
@@ -80,7 +81,8 @@ def run():
     path = "/channels/" + welcome["id"] + "/messages"
     bot = api("GET", "/users/@me")["id"]
     free = role("Membre confirmé", roles, setup)
-    marker = next((m for m in recent(path) if m["author"]["id"] == bot and m["content"] in (RULES, OLD_RULES, PREVIOUS_RULES)), None)
+    marker = next((m for m in recent(path) if m["author"]["id"] == bot and m["content"] in (READ_ONLY_RULES, RULES, OLD_RULES, PREVIOUS_RULES)), None)
+    read_only = marker is not None and marker["content"] == READ_ONLY_RULES
     if setup:
         paid = role("Abonné", roles, True)
         base_view = bool(int(single([r for r in roles if r["id"] == GUILD])["permissions"]) & VIEW)
@@ -107,7 +109,10 @@ def run():
                     if not (known.get("managed") or int(known.get("permissions",0)) & 8):
                         raise RuntimeError("Dérogation existante à vérifier avant la bascule")
             if k == "commencerici":
-                access(rows, GUILD, VIEW | SEND | HISTORY)
+                if read_only:
+                    access(rows, GUILD, VIEW | HISTORY, SEND | THREADS)
+                else:
+                    access(rows, GUILD, VIEW | SEND | HISTORY)
             else:
                 access(rows, GUILD, deny=VIEW)
                 if k in FREE:
@@ -128,7 +133,7 @@ def run():
             raise RuntimeError("Salons attendus manquants, séparation suspendue")
         if not marker:
             marker = api("POST", path, {"content":RULES,"allowed_mentions":{"parse":[]}})
-        elif marker["content"] != RULES:
+        elif not read_only and marker["content"] != RULES:
             api("PATCH", path + "/" + marker["id"], {"content":RULES, "allowed_mentions":{"parse":[]}})
         done = []
         try:

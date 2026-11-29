@@ -24,7 +24,7 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           GUILD: ${{ secrets.DISCORD_GUILD_ID }}
-          MODE: ${{ github.event_name == 'schedule' && 'confirm' || 'setup' }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && 'setup' || 'confirm' }}
         run: python server/member_access.py
       - name: Enregistrer le résultat de la bascule
         if: ${{ always() && github.event_name != 'schedule' }}
