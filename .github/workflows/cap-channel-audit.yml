@@ -1,0 +1,59 @@
+name: Contrôler les salons CAP
+on:
+  push:
+    branches: ['cap/accueil-watchlist']
+    paths: ['.github/workflows/cap-channel-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Lire les réglages Discord
+        env:
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+        shell: python
+        run: |
+          import sys
+          sys.path.insert(0, "server")
+          from member_access import api, BASE, GUILD, key, single, recent, VIEW, HISTORY, SEND, THREADS, RULES
+          bot = api("GET", "/users/@me")["id"]
+          channels = api("GET", BASE + "/channels")
+          guild = api("GET", BASE)
+          roles = {r["id"]: r for r in api("GET", BASE + "/roles")}
+          botroles = api("GET", BASE + "/members/" + bot)["roles"]
+          premium = single([r for r in roles.values() if key(r["name"]) == "abonne"])["id"]
+          confirmed = single([r for r in roles.values() if key(r["name"]) == "membreconfirme"])["id"]
+          def permissions(channel, ids, member=None):
+              bits = int(roles[GUILD]["permissions"])
+              for rid in ids:
+                  bits |= int(roles[rid]["permissions"])
+              if bits & 8:
+                  return (1 << 64) - 1
+              for level in ({GUILD}, set(ids), {member}):
+                  allow = deny = 0
+                  for overw in channel["permission_overwrites"]:
+                      if overw["id"] in level:
+                          allow |= int(overw["allow"])
+                          deny |= int(overw["deny"])
+                  bits = (bits & ~deny) | allow
+              return bits
+          for channel in channels:
+              name = key(channel["name"])
+              if name not in {"commencerici","annonces","analysesentreprises","analyseentreprise","watchlist"}:
+                  continue
+              print(f"Salon={name} type={channel['type']} positions={channel['position']}")
+              for label, ids, member in (("nouveau",[],None),("confirmé",[confirmed],None),("abonné",[confirmed,premium],None),("bot",botroles,bot)):
+                  bits = permissions(channel, ids, member)
+                  print(f"{label} lit={bool(bits & VIEW and bits & HISTORY)} écrit={bool(bits & SEND)} fils={bool(bits & THREADS)} gère_salons={bool(bits & 16)} gère_droits={bool(bits & (1<<28))} épingle={bool(bits & (1<<51))} admin={bool(bits & 8)}")
+              route = "/channels/" + channel["id"] + "/messages"
+              if name == "commencerici":
+                  messages = list(recent(route))
+                  rules = [m for m in messages if m["author"]["id"] == bot and m["content"] == RULES]
+                  buttons = [b for m in rules for row in m.get("components",[]) for b in row.get("components",[]) if b.get("custom_id") == "cap:rules:accept:v1" and not b.get("disabled")]
+                  print(f"Accueil messages={len(messages)} messages_humains={sum(not m['author'].get('bot') for m in messages)} règlement={len(rules)} bouton_visible={len(buttons)} salon_règles_officiel={guild.get('rules_channel_id') == channel['id']} salon_système={guild.get('system_channel_id') == channel['id']}")
