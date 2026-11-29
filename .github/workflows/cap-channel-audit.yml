@@ -22,9 +22,11 @@ jobs:
           import sys
           sys.path.insert(0, "server")
           from member_access import api, BASE, GUILD, key, single, recent, VIEW, HISTORY, SEND, THREADS, RULES
+          read_only_rules = RULES[:RULES.index("Pour ouvrir Échanges")] + "Pour ouvrir Échanges, clique sur **J’ai lu et j’accepte** si le bouton est affiché. Sinon, ajoute la réaction ✅ sous ce règlement. Le bot traite aussi les réactions lors de ses vérifications automatiques."
           bot = api("GET", "/users/@me")["id"]
           channels = api("GET", BASE + "/channels")
           guild = api("GET", BASE)
+          print(f"Notifications du serveur : mentions uniquement={guild.get('default_message_notifications') == 1}")
           roles = {r["id"]: r for r in api("GET", BASE + "/roles")}
           botroles = api("GET", BASE + "/members/" + bot)["roles"]
           premium = single([r for r in roles.values() if key(r["name"]) == "abonne"])["id"]
@@ -54,6 +56,8 @@ jobs:
               route = "/channels/" + channel["id"] + "/messages"
               if name == "commencerici":
                   messages = list(recent(route))
-                  rules = [m for m in messages if m["author"]["id"] == bot and m["content"] == RULES]
+                  rules = [m for m in messages if m["author"]["id"] == bot and m["content"] in (RULES, read_only_rules)]
                   buttons = [b for m in rules for row in m.get("components",[]) for b in row.get("components",[]) if b.get("custom_id") == "cap:rules:accept:v1" and not b.get("disabled")]
+                  votes = sum(r["count"] - int(r.get("me", False)) for m in rules for r in m.get("reactions", []) if r["emoji"]["name"] == "✅")
+                  print(f"Réactions des membres sur le règlement={votes}")
                   print(f"Accueil messages={len(messages)} messages_humains={sum(not m['author'].get('bot') for m in messages)} règlement={len(rules)} bouton_visible={len(buttons)} salon_règles_officiel={guild.get('rules_channel_id') == channel['id']} salon_système={guild.get('system_channel_id') == channel['id']}")
