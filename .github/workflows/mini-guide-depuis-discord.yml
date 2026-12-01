@@ -1,0 +1,47 @@
+name: Mini-guide natif depuis Discord
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/mini-guide-depuis-discord.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  guide:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONPATH: operations
+        shell: /usr/bin/python3 {0}
+        run: |
+          from publish_library import *
+          import publish_library as lib
+          assert 'COMMUNITY' in d('GET','/guilds/'+G)['features']
+          lib.threads=forums()
+          acl(A,[F,S]);hist=messages(W);pages={}
+          for m in hist:
+              if m['author']['id']!=bot: continue
+              for a in m['attachments']:
+                  for k in range(1,5):
+                      if a['filename']==f'mini-guide-page-{k:02}.png':
+                          res=requests.get(a['url'],timeout=20);res.raise_for_status();pages[k]=res.content
+          assert set(pages)=={1,2,3,4}, 'Pages sources indisponibles'
+          title='Mini-guide CAP Investissement';desc='Découvrez le serveur, faites le quiz et choisissez votre point de départ. Les quatre pages se lisent directement dans cette publication.'
+          i=thread(A,title,desc,pages[1])
+          for k in range(1,5):message(i,f'Page {k}/4',(f'page-{k:02}.png',pages[k],'image/png'))
+          pin(i);assert channel(i)['parent_id']==A and d('GET',f'/channels/{i}/messages/{i}')['attachments'][0]['width']
+          checkpoint('mini-guide-natif',i)
+          acl(P,[S]);checkpoint('permissions','Free et Premium distincts, Liste confirmée')
+          files=[a for m in hist if m['author']['id']==bot for a in m['attachments'] if a['filename'].lower().endswith('.pdf')]
+          for a in files:
+              res=requests.get(a['url'],timeout=20);res.raise_for_status()
+              if hashlib.sha256(res.content).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a':
+                  message(i,'PDF facultatif · Mini-guide CAP Investissement.pdf',('Mini-guide CAP Investissement.pdf',res.content,'application/pdf'));checkpoint('pdf-guide','confirmé');break
+          message(W,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(i)+') · Quatre pages à lire directement dans CAP Academy.')
+          
