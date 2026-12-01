@@ -1,0 +1,21 @@
+name: Interface native CAP
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/cap-interface-native.yml']
+permissions:
+  contents: write
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install pymupdf Pillow requests cryptography
+      - run: python operations/layout_native.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
