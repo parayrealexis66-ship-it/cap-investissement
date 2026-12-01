@@ -23,8 +23,8 @@ OLD_RULES = RULES
 RULES = RULES[:RULES.index("Pour ouvrir l’espace gratuit")] + "Pour ouvrir Échanges, ajoute la réaction ✅ à ce règlement ou réponds en mentionnant le bot avec **oui je confirme** ou **j’ai lu et j’accepte**. La vérification a lieu environ toutes les 15 minutes."
 READ_ONLY_RULES = RULES[:RULES.index("Pour ouvrir Échanges")] + "Pour ouvrir Échanges, clique sur **J’ai lu et j’accepte** si le bouton est affiché. Sinon, ajoute la réaction ✅ sous ce règlement. Le bot traite aussi les réactions lors de ses vérifications automatiques."
 ACCEPTED = {"jeconfirme", "ouijeconfirme", "jailuetjaccepte"}
-FREE = {"echanges", "suggestions", "debuterenbourse", "annonces"}
-PREMIUM = {"analysesentreprises", "actualitesmarches", "presseetactu", "mesachats", "discussion", "psychologiedelinvestisseur", "vossucces", "vosflops", "watchlist"}
+FREE = {"actualitesmarches", "echanges", "suggestions", "debuterenbourse", "annonces"}
+PREMIUM = {"analysesentreprises", "presseetactu", "mesachats", "discussion", "psychologiedelinvestisseur", "vossucces", "vosflops", "watchlist"}
 ALIASES = {"exchange":"echanges", "general":"echanges", "analyseentreprise":"analysesentreprises", "presseactu":"presseetactu", "psychologieinvestisseur":"psychologiedelinvestisseur"}
 
 def api(method, path, payload=None):
@@ -120,6 +120,8 @@ def run():
                 else:
                     access(rows, free, deny=VIEW)
                 access(rows, paid, VIEW | HISTORY | (DISCUSS if k in {"psychologiedelinvestisseur","vossucces","vosflops","echanges","suggestions"} else 0))
+                if k == "actualitesmarches":
+                    access(rows, free, VIEW | HISTORY, SEND)
                 if k == "presseetactu":
                     for ident in (GUILD,free,paid):
                         access(rows, ident, deny=SEND | THREADS)
