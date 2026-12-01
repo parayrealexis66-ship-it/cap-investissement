@@ -1,0 +1,20 @@
+name: Contrôle du parcours gratuit V7
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/academy-v7-free.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 operations/finish_v7.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
