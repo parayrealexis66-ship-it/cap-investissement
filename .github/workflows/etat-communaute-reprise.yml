@@ -1,0 +1,32 @@
+name: État Communauté CAP
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/etat-communaute-reprise.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONPATH: operations
+        shell: /usr/bin/python3 {0}
+        run: |
+          from academy_v7 import d,gh,SHA,R
+          import os
+          g=os.environ['GUILD']; obj=d('GET','/guilds/'+g)
+          f=[d('GET','/channels/'+v) for v in ['1577354916010397837','1577354918048571464']]
+          m=d('GET','/guilds/'+g+'/members/@me'); roles=d('GET','/guilds/'+g+'/roles')
+          perms=0
+          for role in roles:
+              if role['id'] in [g,*m['roles']]: perms |= int(role['permissions'])
+          status='community=%d manage=%d admin=%d forums_list=%d'%('COMMUNITY' in obj['features'],bool(perms&32),bool(perms&8),sum(c['type']==15 and c['default_forum_layout']==1 for c in f))
+          gh(['--method','POST',f'repos/{R}/statuses/{SHA}','-f','state=success','-f','context=discord/reprise','-f','description='+status,'--silent'])
