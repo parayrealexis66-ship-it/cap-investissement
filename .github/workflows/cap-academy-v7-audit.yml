@@ -1,0 +1,38 @@
+name: Audit CAP Academy V7
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cap-academy-v7-audit.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compter les salons et forums sans publier leurs identifiants
+        env:
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import os, sys, subprocess
+          sys.path.insert(0, "server")
+          from member_access import api, BASE, key
+          guild = api("GET", BASE)
+          channels = api("GET", BASE + "/channels")
+          names = {key(c["name"]):c for c in channels}
+          forums = [c for c in channels if c["type"] == 15]
+          result = "salons=%d categories=%d communaute=%d forums=%d academy=%d premium=%d" % (
+              sum(c["type"] != 4 for c in channels),sum(c["type"] == 4 for c in channels),
+              "COMMUNITY" in guild["features"],len(forums),
+              any(key(c["name"]) == "capacademy" for c in forums),
+              any(key(c["name"]) == "capacademypremium" for c in forums))
+          print(result)
+          subprocess.run(["gh","api","--method","POST","repos/"+os.environ["GITHUB_REPOSITORY"]+"/statuses/"+os.environ["GITHUB_SHA"],"-f","state=success","-f","context=discord/academy-v7-inventory","-f","description="+result,"--silent"],check=True)
