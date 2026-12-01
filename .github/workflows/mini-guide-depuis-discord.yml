@@ -24,6 +24,16 @@ jobs:
           import publish_library as lib
           assert 'COMMUNITY' in d('GET','/guilds/'+G)['features']
           lib.threads=forums()
+          from academy_v7 import key
+          roles=d('GET','/guilds/'+G+'/roles')
+          F,= [r['id'] for r in roles if key(r['name'])=='membreconfirme']
+          S,= [r['id'] for r in roles if key(r['name'])=='abonne']
+          for ch,ids in [(A,[F,S]),(P,[S])]:
+              rows={x['id']:x for x in channel(ch)['permission_overwrites']}
+              for rid in ids:
+                  row=rows.get(rid,{}); allow=int(row.get('allow',0));deny=int(row.get('deny',0))
+                  if allow&66560!=66560 or deny&66560:
+                      d('PUT',f'/channels/{ch}/permissions/{rid}',json={'type':0,'allow':str((allow|66560)&~2048),'deny':str((deny&~66560)|2048)})
           acl(A,[F,S]);hist=messages(W);pages={}
           for m in hist:
               if m['author']['id']!=bot: continue
