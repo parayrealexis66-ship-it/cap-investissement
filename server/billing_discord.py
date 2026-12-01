@@ -9,6 +9,7 @@ from pathlib import Path
 
 import aiohttp
 import discord
+from offer_testmode import first_month_discount
 
 LOG = logging.getLogger(__name__)
 ANNOUNCEMENT = ("**Devenir adhérent Cap Investissement · 39 € par mois**\n"
@@ -39,6 +40,9 @@ class Billing(discord.ui.View):
         self.price = os.environ["STRIPE_PRICE_ID"]
         self.key = os.environ["STRIPE_SECRET_KEY"]
         self.live = self.key.startswith(("sk_live_", "rk_live_"))
+        self.discovery_coupon = os.environ.get("STRIPE_TEST_DISCOVERY_COUPON")
+        if self.discovery_coupon and self.live:
+            raise RuntimeError("La remise V7 préparée est réservée aux tests.")
         self.role_name = "Abonné" if self.live else "Abonné test"
         self.lock = asyncio.Lock()
         self.channel = int(os.environ["BILLING_CHANNEL_ID"])
@@ -91,6 +95,8 @@ class Billing(discord.ui.View):
         if not config["active"] or not cancel["enabled"] or cancel["mode"] != "at_period_end":
             raise RuntimeError("Configurer la résiliation en fin de période")
         content = ANNOUNCEMENT if self.live else "**Simulation Stripe · accès de test**\n" + ANNOUNCEMENT
+        if self.discovery_coupon:
+            content = "**Simulation CAP Premium** · Nouveau client éligible : 29 € le premier mois, puis 39 €/mois. Après une première facture payée : 39 €/mois. Résiliation possible en ligne."
         async for msg in channel.history(limit=None):
             if msg.author.id == self.client.user.id and msg.content == content:
                 await msg.edit(view=self)
@@ -136,6 +142,8 @@ class Billing(discord.ui.View):
         fields = {"mode":"subscription","line_items[0][price]":self.price,"line_items[0][quantity]":"1",
                   "payment_method_types[0]":"card","customer":customer,"client_reference_id":uid,
                   "success_url":target,"cancel_url":target}
+        if self.discovery_coupon:
+            fields.update(await first_month_discount(self,customer))
         session = await self.stripe("POST","checkout/sessions",fields,self.space+uid+str(previous)+"checkout")
         self.save("UPDATE members SET session=? WHERE space=? AND uid=?",session["id"],self.space,uid)
         return session["url"]
