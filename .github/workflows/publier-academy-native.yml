@@ -1,0 +1,21 @@
+name: Publication des forums CAP
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/publier-academy-native.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  deploiement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 operations/publish_library.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
