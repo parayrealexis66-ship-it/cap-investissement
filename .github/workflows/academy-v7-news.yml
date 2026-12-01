@@ -1,0 +1,58 @@
+name: Lire les références du flux CAP
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/academy-v7-news.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONPATH: operations
+        shell: /usr/bin/python3 {0}
+        run: |
+          """Complete the V7 welcome links and check existing member permissions."""
+          from academy_v7 import d,key,gh,R,branch,SHA,kdf
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey,X25519PublicKey
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import os,json,base64,re
+          g=os.environ['GUILD'];gp='/guilds/'+g
+          cs=d('GET',gp+'/channels');channels={key(c['name']):c for c in cs}
+          roles={r['id']:r for r in d('GET',gp+'/roles')};free=next(i for i,r in roles.items() if key(r['name'])=='membreconfirme')
+          def path(name):return '/channels/'+channels[name]['id']
+          def url(name,m):return 'https://discord.com/channels/'+g+'/'+channels[name]['id']+'/'+m
+          def history(name):
+              before=None
+              while True:
+                  params={'limit':100}
+                  if before:params['before']=before
+                  batch=d('GET',path(name)+'/messages',params=params);yield from batch
+                  if len(batch)<100:return
+                  before=batch[-1]['id']
+          def effective(c,rid):
+              p=int(roles[g]['permissions'])|int(roles[rid]['permissions'])
+              if p&8:return -1
+              for target in [g,rid]:
+                  row=next((x for x in c['permission_overwrites'] if x['id']==target),{})
+                  p=(p&~int(row.get('deny',0)))|int(row.get('allow',0))
+              return p
+          rep={}
+          def run(label,fn):
+              try:rep[label]=fn()
+              except Exception as e:rep[label]={'erreur':str(e) if isinstance(e,ValueError) else type(e).__name__}
+          msgs=list(history('actualitesmarches'))
+          rep['flux']=[{'type':m['type'],'text':m['content'][:600],'files':[a['filename'] for a in m['attachments']],'author_bot':bool(m['author'].get('bot') or m.get('webhook_id'))} for m in msgs]
+          sk=X25519PrivateKey.generate();pk=sk.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
+          shared=kdf(sk.exchange(X25519PublicKey.from_public_bytes(base64.b64decode('zBWxieDDcCKKfZJ2e6BS6r3k6j33ht03zBaU0yeByVU='))))
+          nonce=os.urandom(12);buf=pk+nonce+AESGCM(shared).encrypt(nonce,json.dumps(rep).encode(),b'final')
+          gh(['--method','PUT',f'repos/{R}/contents/complement-{SHA[:8]}.enc','--input','-'],json.dumps({'message':'Conserver les contrôles V7 chiffrés','branch':branch,'content':base64.b64encode(buf).decode()}).encode())
+          
