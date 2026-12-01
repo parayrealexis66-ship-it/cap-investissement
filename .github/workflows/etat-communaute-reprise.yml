@@ -28,4 +28,4 @@ jobs:
               try:
                   c=d('GET','/channels/'+v); msg+=' forum=%s/%s'%(c['type'],c.get('default_forum_layout'))
               except ValueError as e: msg+=' '+str(e)
-          gh(['--method','POST',f'repos/{R}/statuses/{SHA}','-f','state=success','-f','context=discord/reprise','-f','description='+msg,'--silent'])
+          gh(['--method','POST',f'repos/{R}/statuses/{SHA}','-f','state=success','-f','context=discord/reprise-'+str(int('COMMUNITY' in obj['features'])),'-f','description='+msg,'--silent'])
