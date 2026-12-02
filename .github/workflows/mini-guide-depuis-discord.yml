@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y python3-pil fonts-lato
       - env:
           GH_TOKEN: ${{ github.token }}
           GUILD: ${{ secrets.DISCORD_GUILD_ID }}
@@ -21,51 +22,66 @@ jobs:
         shell: /usr/bin/python3 {0}
         run: |
           from publish_library import *
+          from PIL import Image,ImageDraw,ImageFont
+          from pathlib import Path
           from academy_v7 import key
-          guild=d('GET','/guilds/'+G)
-          chans=d('GET','/guilds/'+G+'/channels')
-          roles=d('GET','/guilds/'+G+'/roles')
-          def lookup(n,t):
-              c,=[c for c in chans if key(c['name'])==n and c['type']==t]
-              return c
-          def safe(label,fn):
-              try: fn()
-              except Exception as e: print(label,type(e).__name__,str(e)[:140])
-          w=lookup('commencerici',0)['id']
           guide='1577567931976388709'
-          assert channel(guide)['parent_id']==A
+          guide_title='Mini-guide CAP Investissement'
+          hist=messages(guide)
+          page,=[m for m in hist if m['content']=='Page 1/4' and m['author']['id']==bot]
           first=d('GET',f'/channels/{guide}/messages/{guide}')
-          assert len(first['attachments'])==1 and first['attachments'][0]['width']
-          pages=sorted([m for m in messages(guide) if m['content'].startswith('Page ')],key=lambda m:int(m['id']))
-          assert [m['content'] for m in pages]==[f'Page {i}/4' for i in range(1,5)] and all(len(m['attachments'])==1 and m['attachments'][0]['height'] for m in pages)
-          checkpoint('guide-pages',guide)
-          message(w,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(guide)+') · Quatre pages à lire dans formation-gratuite.')
-          message(w,'**Règlement · Supports pédagogiques**\nLes contenus pédagogiques sont réservés à la consultation personnelle des membres autorisés. Leur redistribution ou leur revente sans autorisation est interdite, sous réserve des exceptions légales.')
-          checkpoint('accueil','lien du guide et mention de consultation personnelle')
-          paid,=[r['id'] for r in roles if key(r['name'])=='abonne']
-          free,=[r['id'] for r in roles if key(r['name'])=='membreconfirme']
-          prem=lookup('espacepremium',4)['id']
-          def move(c):
-              rows={r['id']:r.copy() for r in c['permission_overwrites']}
-              def amend(rid,allow,deny):
-                  r=rows.setdefault(rid,{'id':rid,'type':0,'allow':'0','deny':'0'})
-                  r.update(allow=str((int(r['allow'])|allow)&~deny),deny=str((int(r['deny'])|deny)&~allow))
-              amend(G,0,1024)
-              amend(free,0,1024)
-              amend(paid,1024,0)
-              # Private appointments retain their existing Connect restrictions.
-              out=d('PATCH','/channels/'+c['id'],json={'parent_id':prem,'permission_overwrites':list(rows.values())})
-              reread=channel(out['id'])
-              assert reread['parent_id']==prem and all(any(x['id']==r['id'] and x['allow']==r['allow'] and x['deny']==r['deny'] for x in reread['permission_overwrites']) for r in rows.values())
-              checkpoint('deplace-'+key(c['name']),c['id'])
-          for n,t in [('presseetactus',0),('discussion',2),('callonetoone',2)]:
-              safe(n,lambda:move(lookup(n,t)))
-          def categories():
-              items=[lookup(n,4)['id'] for n in ('bienvenue','investirensemble','capacademy','espacepremium')]
-              d('PATCH','/guilds/'+G+'/channels',json=[{'id':cid,'position':j} for j,cid in enumerate(items)])
-              assert [channel(cid)['position'] for cid in items]==sorted(channel(cid)['position'] for cid in items)
-              checkpoint('ordre','quatre catégories cibles ordonnées')
-          safe('ordre',categories)
-          inv=d('GET','/invites/EfNBbGggXS')
-          assert inv['channel']['id']==w and not inv.get('expires_at')
-          checkpoint('invitation','permanente vers commencer-ici')
+          assert first['author']['id']==bot and channel(guide)['parent_id']==A
+          old='309ea488b38be33e07473b4074c46616320c078b16612a26ee3706d3f60e8e5a'
+          def blob(a):
+              res=requests.get(a['url'],timeout=25);res.raise_for_status();return res.content
+          original=next(a for m in messages(W) for a in m['attachments'] if a['filename']=='mini-guide-page-01.png')
+          raw=blob(original)
+          assert hashlib.sha256(raw).hexdigest()==old
+          im=Image.open(io.BytesIO(raw)).convert('L')
+          draw=ImageDraw.Draw(im)
+          fontdir=Path('/usr/share/fonts/truetype/lato')
+          def lines(x,right,ys,texts,size,bg,bold=False):
+              f=ImageFont.truetype(str(fontdir/('Lato-Bold.ttf' if bold else 'Lato-Regular.ttf')),size)
+              draw.rectangle((x,ys[0]-size-1,right,ys[-1]+8),fill=bg)
+              for y,t in zip(ys,texts):
+                  assert draw.textlength(t,font=f)<right-x, 'Ligne trop longue'
+                  draw.text((x,y),t,font=f,anchor='ls',fill=255)
+          lines(158,697,[1081,1121],['Actualité des marchés','Presse et actus'],31,27)
+          lines(738,1644,[1081,1121],['Gratuit · Suivez les nouvelles des marchés.','Premium · Retrouvez la sélection de presse.'],31,27)
+          lines(158,697,[1210],['CAP Academy'],31,0)
+          lines(738,1644,[1210],['Chapitres 01 à 07 gratuits, 08 à 18 Premium.'],31,0)
+          lines(128,1654,[1694,1742],['Premium ouvre aussi les analyses, Mes achats, la Watchlist et les salons vocaux.','Les accès découverte déjà accordés restent valables jusqu’au 31 décembre 2026.'],34,0)
+          lines(166,1610,[1827],['ENTRETIENS INDIVIDUELS'],30,27,True)
+          lines(166,1610,[1883,1925,1967],['Les entretiens pédagogiques se déroulent sur rendez-vous, selon les conditions','de votre offre et les disponibilités du fondateur. Ils permettent de travailler','une notion ou une méthode, sans recommandation financière personnalisée.'],32,27)
+          buf=io.BytesIO();im.save(buf,format='PNG',optimize=True);new=buf.getvalue()
+          for m in [page,first]:
+              current=blob(m['attachments'][0])
+              if current!=new:
+                  assert hashlib.sha256(current).hexdigest()==old
+                  name=m['attachments'][0]['filename']
+                  route=f"/channels/{guide}/messages/{m['id']}"
+                  d('PATCH',route,data={'payload_json':json.dumps({'attachments':[{'id':0,'filename':name,'description':guide_title}]})},files={'files[0]':(name,new,'image/png')})
+                  assert blob(d('GET',route)['attachments'][0])==new
+          checkpoint('guide-corrige',guide)
+          oldmsg=d('GET',f'/channels/{W}/messages/1577349608059699273')
+          assert oldmsg['author']['id']==bot
+          for a in oldmsg['attachments']:
+              assert hashlib.sha256(blob(a)).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a'
+          if oldmsg['attachments']:
+              route=f"/channels/{W}/messages/{oldmsg['id']}"
+              content=oldmsg['content']
+              extra=content.split('\n',1)[1] if '\n' in content else ''
+              extra='\n'.join(l for l in extra.splitlines() if not any(w in l.lower() for w in ['[page ','.pdf','débuter en bourse','mini-guide']))
+              d('PATCH',route,json={'content':('**Bienvenue chez CAP Investissement**\n[Lire le mini-guide dans CAP Academy]('+link(guide)+')\n'+extra).strip(),'attachments':[],'allowed_mentions':{'parse':[]}})
+              assert not d('GET',route)['attachments']
+          checkpoint('pdf-retire',oldmsg['id'])
+          for m in messages(W):
+              if m['author']['id']!=bot: continue
+              for k in range(1,5):
+                  if m['content']!=f'**Mini-guide CAP Investissement · page {k}/4**':continue
+                  if len(m['attachments'])!=1 or m['attachments'][0]['filename']!=f'mini-guide-page-{k:02}.png':continue
+                  target,=[v for v in hist if v['content']==f'Page {k}/4']
+                  src=blob(m['attachments'][0])
+                  assert (k==1 and src==raw) or src==blob(target['attachments'][0])
+                  d('DELETE',f"/channels/{W}/messages/{m['id']}")
+          checkpoint('copies-retirees','anciennes pages du bot retirées')
