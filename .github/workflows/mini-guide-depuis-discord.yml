@@ -13,7 +13,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get -qq update && sudo apt-get -qq install -y python3-pil fonts-lato
       - env:
           GH_TOKEN: ${{ github.token }}
           GUILD: ${{ secrets.DISCORD_GUILD_ID }}
@@ -22,68 +21,72 @@ jobs:
         shell: /usr/bin/python3 {0}
         run: |
           from publish_library import *
-          from PIL import Image,ImageDraw,ImageFont
-          from pathlib import Path
           from academy_v7 import key
-          guide='1577567931976388709'
-          guide_title='Mini-guide CAP Investissement'
-          hist=messages(guide)
-          page,=[m for m in hist if m['content']=='Page 1/4' and m['author']['id']==bot]
-          first=d('GET',f'/channels/{guide}/messages/{guide}')
-          assert first['author']['id']==bot and channel(guide)['parent_id']==A
-          old='309ea488b38be33e07473b4074c46616320c078b16612a26ee3706d3f60e8e5a'
-          def blob(a):
-              res=requests.get(a['url'],timeout=25);res.raise_for_status();return res.content
-          W,=[c['id'] for c in d('GET','/guilds/'+G+'/channels') if key(c['name'])=='commencerici' and c['type']==0]
-          original=page['attachments'][0]
-          raw=blob(original)
-          assert hashlib.sha256(Image.open(io.BytesIO(raw)).convert('L').tobytes()).hexdigest()=='f65d98e9234d6104e889602c794329597c4a9e648fde0c350da123ecbf63562c'
-          old=hashlib.sha256(raw).hexdigest()
-          im=Image.open(io.BytesIO(raw)).convert('L')
-          draw=ImageDraw.Draw(im)
-          fontdir=Path('/usr/share/fonts/truetype/lato')
-          def lines(x,right,ys,texts,size,bg,bold=False):
-              f=ImageFont.truetype(str(fontdir/('Lato-Bold.ttf' if bold else 'Lato-Regular.ttf')),size)
-              draw.rectangle((x,ys[0]-size-1,right,ys[-1]+8),fill=bg)
-              for y,t in zip(ys,texts):
-                  assert draw.textlength(t,font=f)<right-x, 'Ligne trop longue'
-                  draw.text((x,y),t,font=f,anchor='ls',fill=255)
-          lines(158,697,[1081,1121],['Actualité des marchés','Presse et actus'],31,27)
-          lines(738,1644,[1081,1121],['Gratuit · Suivez les nouvelles des marchés.','Premium · Retrouvez la sélection de presse.'],31,27)
-          lines(158,697,[1210],['CAP Academy'],31,0)
-          lines(738,1644,[1210],['Chapitres 01 à 07 gratuits, 08 à 18 Premium.'],31,0)
-          lines(128,1654,[1694,1742],['Premium ouvre aussi les analyses, Mes achats, la Watchlist et les salons vocaux.','Les accès découverte déjà accordés restent valables jusqu’au 31 décembre 2026.'],34,0)
-          lines(166,1610,[1827],['ENTRETIENS INDIVIDUELS'],30,27,True)
-          lines(166,1610,[1883,1925,1967],['Les entretiens pédagogiques se déroulent sur rendez-vous, selon les conditions','de votre offre et les disponibilités du fondateur. Ils permettent de travailler','une notion ou une méthode, sans recommandation financière personnalisée.'],32,27)
-          buf=io.BytesIO();im.save(buf,format='PNG',optimize=True);new=buf.getvalue()
-          for m in [page,first]:
-              current=blob(m['attachments'][0])
-              if current!=new:
-                  assert hashlib.sha256(current).hexdigest()==old
-                  name=m['attachments'][0]['filename']
-                  route=f"/channels/{guide}/messages/{m['id']}"
-                  d('PATCH',route,data={'payload_json':json.dumps({'attachments':[{'id':0,'filename':name,'description':guide_title}]})},files={'files[0]':(name,new,'image/png')})
-                  assert blob(d('GET',route)['attachments'][0])==new
-          checkpoint('guide-corrige',guide)
-          oldmsg,=[m for m in messages(W) if m['author']['id']==bot and any(a['filename']=='Mini-guide CAP Investissement.pdf' for a in m['attachments'])]
-          assert oldmsg['author']['id']==bot
-          for a in oldmsg['attachments']:
-              assert hashlib.sha256(blob(a)).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a'
-          if oldmsg['attachments']:
-              route=f"/channels/{W}/messages/{oldmsg['id']}"
-              content=oldmsg['content']
-              extra=content.split('\n',1)[1] if '\n' in content else ''
-              extra='\n'.join(l for l in extra.splitlines() if not any(w in l.lower() for w in ['[page ','.pdf','débuter en bourse','mini-guide']))
-              d('PATCH',route,json={'content':('**Bienvenue chez CAP Investissement**\n[Lire le mini-guide dans CAP Academy]('+link(guide)+')\n'+extra).strip(),'attachments':[],'allowed_mentions':{'parse':[]}})
-              assert not d('GET',route)['attachments']
-          checkpoint('pdf-retire',oldmsg['id'])
-          for m in messages(W):
-              if m['author']['id']!=bot: continue
-              for k in range(1,5):
-                  if m['content']!=f'**Mini-guide CAP Investissement · page {k}/4**':continue
-                  if len(m['attachments'])!=1 or m['attachments'][0]['filename']!=f'mini-guide-page-{k:02}.png':continue
-                  target,=[v for v in hist if v['content']==f'Page {k}/4']
-                  src=blob(m['attachments'][0])
-                  assert (k==1 and src==raw) or src==blob(target['attachments'][0])
-                  d('DELETE',f"/channels/{W}/messages/{m['id']}")
-          checkpoint('copies-retirees','anciennes pages du bot retirées')
+          guild=d('GET','/guilds/'+G)
+          chans=d('GET','/guilds/'+G+'/channels')
+          roles={r['id']:r for r in d('GET','/guilds/'+G+'/roles')}
+          paid,=[i for i,r in roles.items() if key(r['name'])=='abonne']
+          free,=[i for i,r in roles.items() if key(r['name'])=='membreconfirme']
+          me=d('GET','/guilds/'+G+'/members/'+bot)
+          def perms(cid,ids,uid=None):
+              value=int(roles[G]['permissions'])
+              for rid in ids:value|=int(roles[rid]['permissions'])
+              if value&8:return (1<<55)-1
+              rows={r['id']:r for r in channel(cid)['permission_overwrites']}
+              def masks(keys):
+                  deny=allow=0
+                  for k in keys:
+                      r=rows.get(k,{})
+                      deny|=int(r.get('deny',0));allow|=int(r.get('allow',0))
+                  return deny,allow
+              for keys in [[G],ids,[uid]]:
+                  deny,allow=masks(keys);value=(value&~deny)|allow
+              return value
+          for cid in [A,P]:
+              assert not perms(cid,[])&1024 and perms(cid,[paid])&66560==66560
+              assert bool(perms(cid,[free])&1024)==(cid==A)
+              if cid==P:
+                  extra=0
+                  for r in channel(cid)['permission_overwrites']:
+                      if not int(r['allow'])&1024 or r['id'] in [bot,paid,guild['owner_id']]:continue
+                      if r['type']==0:
+                          role=roles[r['id']]
+                          if int(role['permissions'])&8 or role.get('managed') and role.get('tags',{}).get('bot_id'):continue
+                      extra+=1
+                  checkpoint('premium-exceptions',str(extra)+' exception(s) de visibilité à qualifier')
+          checkpoint('lecture','Free et Abonné contrôlés, refus du rôle Free sur le forum réservé')
+          i='1577567931976388709'
+          if channel(i).get('flags',0)&2:checkpoint('epingle','déjà épinglé')
+          elif perms(A,me['roles'],bot)&(1<<34):
+              try:pin(i);checkpoint('epingle',i)
+              except ValueError as e:print('epingle',e)
+          else:checkpoint('limite-epinglage','permission Gérer les fils absente')
+          welcome,=[c['id'] for c in chans if c['type']==0 and key(c['name'])=='commencerici']
+          hist=messages(i)
+          def bytesof(a):
+              res=requests.get(a['url'],timeout=20);res.raise_for_status();return res.content
+          hashes={hashlib.sha256(bytesof(m['attachments'][0])).hexdigest() for m in hist if m['content'].startswith('Page ') and len(m['attachments'])==1}
+          hashes.add('309ea488b38be33e07473b4074c46616320c078b16612a26ee3706d3f60e8e5a')
+          num_pdf=num_png=0
+          for wid in {welcome,W}:
+              if wid not in [c['id'] for c in chans]:continue
+              for m in messages(wid):
+                  if m['author']['id']!=bot or len(m['attachments'])!=1:continue
+                  a=m['attachments'][0]
+                  if 'guide' not in key(a['filename']):continue
+                  route=f"/channels/{wid}/messages/{m['id']}"
+                  h=hashlib.sha256(bytesof(a)).hexdigest()
+                  if h=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a':
+                      new='\n'.join(l for l in m['content'].splitlines() if not any(w in l.lower() for w in ['[page ','.pdf','débuter en bourse','mini-guide','mini_guide']))
+                      clickable='[Lire le mini-guide dans CAP Academy]('+link(i)+')'
+                      d('PATCH',route,json={'content':(new+'\n'+clickable).strip(),'attachments':[],'allowed_mentions':{'parse':[]}})
+                      assert not d('GET',route)['attachments'];num_pdf+=1
+                  elif h in hashes and 'page' in key(m['content']) and len(m['content'])<80:
+                      d('DELETE',route);num_png+=1
+          checkpoint('nettoyage',f'{num_pdf} PDF et {num_png} copies PNG retirés')
+          admin='1577354914089406514'
+          if admin in [c['id'] for c in chans]:
+              names=[a['filename'] for m in messages(admin) for a in m['attachments']]
+              import re
+              count=sum(bool(re.fullmatch(r'(?:CAP_\d\d|\d\d-\d\d)\.png',name,re.I)) for name in names)
+              checkpoint('sources-privees',str(count)+' PNG de chapitres ou miniatures disponibles dans le salon administratif')
