@@ -1,4 +1,4 @@
-name: Mini-guide natif depuis Discord
+name: Bibliothèque CAP Academy
 on:
   push:
     branches: [academy-v7-transfert]
@@ -22,36 +22,48 @@ jobs:
         run: |
           from publish_library import *
           import publish_library as lib
-          assert 'COMMUNITY' in d('GET','/guilds/'+G)['features']
-          lib.threads=forums()
           from academy_v7 import key
+          guild=d('GET','/guilds/'+G)
+          assert 'COMMUNITY' in guild['features']
+          chs=d('GET','/guilds/'+G+'/channels')
           roles=d('GET','/guilds/'+G+'/roles')
-          F,= [r['id'] for r in roles if key(r['name'])=='membreconfirme']
-          S,= [r['id'] for r in roles if key(r['name'])=='abonne']
-          for ch,ids in [(A,[F,S]),(P,[S])]:
-              rows={x['id']:x for x in channel(ch)['permission_overwrites']}
-              for rid in ids:
-                  row=rows.get(rid,{}); allow=int(row.get('allow',0));deny=int(row.get('deny',0))
-                  if allow&66560!=66560 or deny&66560:
-                      d('PUT',f'/channels/{ch}/permissions/{rid}',json={'type':0,'allow':str((allow|66560)&~2048),'deny':str((deny&~66560)|2048)})
-          acl(A,[F,S]);hist=messages(W);pages={}
+          def role(name):
+              rid,=[r['id'] for r in roles if key(r['name'])==name]
+              return rid
+          confirmed=role('membreconfirme')
+          paid=role('abonne')
+          for cid,rid in [(A,confirmed),(P,paid)]:
+              obj=channel(cid)
+              rows={r['id']:r for r in obj['permission_overwrites']}
+              assert obj['type']==15 and obj['default_forum_layout']==1
+              assert int(rows[G]['deny'])&1024 and int(rows[rid]['allow'])&66560==66560
+              if cid==P: assert not int(rows.get(confirmed,{}).get('allow',0))&1024
+          cats=[c for c in chs if c['type']==4 and key(c['name'])=='capacademy']
+          cat=cats[0] if cats else d('POST','/guilds/'+G+'/channels',json={'name':'CAP ACADEMY','type':4})
+          for cid,name in [(A,'🎓・formation-gratuite'),(P,'🎓・formation-premium')]:
+              before=channel(cid)
+              if (before['parent_id'],before['name'])!=(cat['id'],name):
+                  d('PATCH','/channels/'+cid,json={'parent_id':cat['id'],'name':name,'permission_overwrites':before['permission_overwrites']})
+              after=channel(cid)
+              assert after['parent_id']==cat['id'] and sorted(before['permission_overwrites'],key=str)==sorted(after['permission_overwrites'],key=str)
+          checkpoint('forums','deux forums regroupés, permissions conservées')
+          w,=[c['id'] for c in chs if key(c['name'])=='commencerici']
+          hist=messages(w)
+          pages={}
           for m in hist:
               if m['author']['id']!=bot: continue
               for a in m['attachments']:
                   for k in range(1,5):
                       if a['filename']==f'mini-guide-page-{k:02}.png':
                           res=requests.get(a['url'],timeout=20);res.raise_for_status();pages[k]=res.content
-          assert set(pages)=={1,2,3,4}, 'Pages sources indisponibles'
-          title='Mini-guide CAP Investissement';desc='Découvrez le serveur, faites le quiz et choisissez votre point de départ. Les quatre pages se lisent directement dans cette publication.'
-          i=thread(A,title,desc,pages[1])
-          for k in range(1,5):message(i,f'Page {k}/4',(f'page-{k:02}.png',pages[k],'image/png'))
-          pin(i);assert channel(i)['parent_id']==A and d('GET',f'/channels/{i}/messages/{i}')['attachments'][0]['width']
-          checkpoint('mini-guide-natif',i)
-          acl(P,[S]);checkpoint('permissions','Free et Premium distincts, Liste confirmée')
-          files=[a for m in hist if m['author']['id']==bot for a in m['attachments'] if a['filename'].lower().endswith('.pdf')]
-          for a in files:
-              res=requests.get(a['url'],timeout=20);res.raise_for_status()
-              if hashlib.sha256(res.content).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a':
-                  message(i,'PDF facultatif · Mini-guide CAP Investissement.pdf',('Mini-guide CAP Investissement.pdf',res.content,'application/pdf'));checkpoint('pdf-guide','confirmé');break
-          message(W,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(i)+') · Quatre pages à lire directement dans CAP Academy.')
-          
+          assert len(pages)==4,'Pages sources absentes du salon accueil'
+          lib.threads=forums()
+          i=thread(A,'Mini-guide CAP Investissement','Découvrez le serveur, faites le quiz et choisissez votre point de départ. Les quatre pages se lisent ici.',pages[1])
+          checkpoint('guide-cree',i)
+          ids=[message(i,f'Page {k}/4',(f'page-{k:02}.png',pages[k],'image/png')) for k in range(1,5)]
+          assert ids==sorted(ids,key=int)
+          pin(i)
+          assert channel(i)['parent_id']==A and channel(A)['default_forum_layout']==1 and d('GET',f'/channels/{i}/messages/{i}')['attachments'][0]['width']
+          checkpoint('guide-verifie',i)
+          message(w,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(i)+') · Quatre pages à lire dans formation-gratuite.')
+          message(w,'**Règlement · Supports pédagogiques**\nLes contenus pédagogiques sont réservés à la consultation personnelle des membres autorisés. Leur redistribution ou leur revente sans autorisation est interdite, sous réserve des exceptions légales.')
