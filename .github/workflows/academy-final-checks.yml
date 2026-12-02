@@ -1,0 +1,57 @@
+name: Finalisation des épinglages et de l'accueil
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/academy-final-checks.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONPATH: operations
+        shell: /usr/bin/python3 {0}
+        run: |
+          from publish_library import *
+          from academy_v7 import key
+          guide='1577567931976388709'
+          for label,tid,parent in [('sommaire-gratuit','1577655230856826981',A),('sommaire-premium','1577655239287382177',P)]:
+              try:
+                  assert channel(tid)['parent_id']==parent
+                  pin(tid)
+                  checkpoint(label,'épinglé et relu')
+              except Exception as e:checkpoint(label,str(e)[:125] or type(e).__name__)
+          chans=d('GET','/guilds/'+G+'/channels')
+          w,=[c for c in chans if c['type']==0 and key(c['name'])=='commencerici']
+          welcome=messages(w['id'])
+          def msgpin(cid,mid):
+              route=f'/channels/{cid}/messages/{mid}'
+              if not d('GET',route).get('pinned'):d('PUT',f'/channels/{cid}/messages/pins/{mid}')
+              assert d('GET',route)['pinned']
+          for label,cid,mid in [('guide-dans-fil',guide,guide),('guide-accueil',w['id'],next((m['id'] for m in welcome if m['author']['id']==bot and guide in m['content'] and 'mini-guide' in m['content'].lower()),None))]:
+              try:
+                  assert mid
+                  msgpin(cid,mid)
+                  checkpoint(label,'message épinglé '+mid)
+              except Exception as e:checkpoint(label,str(e)[:125] or type(e).__name__)
+          rules=[m for m in welcome if m['author']['id']==bot and (any(x['emoji']['name']=='✅' for x in m.get('reactions',[])) or any(b.get('custom_id')=='cap:rules:accept:v1' for row in m.get('components',[]) for b in row.get('components',[])))]
+          for m in rules:
+              buttons=[b for row in m.get('components',[]) for b in row.get('components',[]) if b.get('custom_id')=='cap:rules:accept:v1' and not b.get('disabled')]
+              role,=[r for r in d('GET','/guilds/'+G+'/roles') if key(r['name'])=='membreconfirme']
+              users=d('GET',f"/channels/{w['id']}/messages/{m['id']}/reactions/%E2%9C%85",params={'limit':100}) if m.get('reactions') else []
+              matched=0;total=0
+              for u in users:
+                  if u.get('bot'):continue
+                  try:member=d('GET','/guilds/'+G+'/members/'+u['id'])
+                  except ValueError:continue
+                  total+=1;matched+=role['id'] in member['roles']
+              checkpoint('accueil-'+m['id'],f"{len(buttons)} bouton actif, {matched}/{total} réacteurs humains présents ont le rôle")
+          if not rules:checkpoint('accueil','règlement à réaction ou bouton absent des messages accessibles')
