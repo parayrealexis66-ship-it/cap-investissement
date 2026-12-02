@@ -50,18 +50,41 @@ jobs:
                   history.extend(batch)
                   if len(batch)<100:return list(reversed(history))
                   before=batch[-1]['id']
-          for name in ['debuterenbourse','psychologiedelinvestisseur']:
-              c=find(name,0)
-              if not c:continue
-              for m in all_messages(c['id']):
-                  if m['type'] not in [0,19]:continue
-                  txt=m.get('content','')+' '.join(str(e.get('description','')) for e in m.get('embeds',[]))
-                  checkpoint('source-'+m['id'],f"bot={m['author']['id']==bot} len={len(txt)} embeds={len(m.get('embeds',[]))} att={len(m.get('attachments',[]))} url={'http' in txt} mention={'<@' in txt}")
-              for cid in [c['id'],A if name=='debuterenbourse' else P]:
-                  obj=channel(cid)
-                  meta=[]
-                  for r in rows(obj).values():
-                      ident=r['id']; role=roles.get(ident,{})
-                      tag=('everyone' if ident==G else 'bot' if ident==bot else key(role.get('name','other'))[:15])
-                      meta.append(tag+':'+str(bool(int(r['allow'])&1024))+','+str(bool(int(r['deny'])&1024)))
-                  checkpoint('vis-'+cid,' '.join(meta)[:138])
+          archive=find('archivesadministratives',4)
+          if not archive:
+              archive=d('POST','/guilds/'+G+'/channels',json={'type':4,'name':'ARCHIVES ADMINISTRATIVES','permission_overwrites':admin['permission_overwrites']})
+          assert int(rows(archive)[G]['deny'])&1024
+          for name,mid,tid,forum in [('debuterenbourse','1577350142514823180','1577655230856826981',A),('psychologiedelinvestisseur','1574789611429830667','1577654996936167425',P)]:
+              old=find(name,0)
+              assert old and channel(tid)['parent_id']==forum
+              src=old['id'];history=all_messages(src)
+              if old.get('parent_id')==archive['id']:continue
+              for rid,row in rows(channel(forum)).items():
+                  if not int(row['allow'])&1024 or rid==bot:continue
+                  rr=roles.get(rid,{})
+                  if int(rr.get('permissions',0))&8 or rr.get('tags',{}).get('bot_id'):continue
+                  assert view(old,rid),'Audience différente'
+              source,=[m for m in history if m['id']==mid]
+              assert source['author']['id']==bot and not source['attachments']
+              for original in history:
+                  if original['type'] in (0,19):
+                      ref=f"Référence historique · {link(src)}/{original['id']}\nFormation associée · {link(tid)}"
+                      assert any(m['content']==ref for m in messages(admin['id']))
+              title='**Ressource historique · '+old['name']+'**'
+              payload={'content':title+'\n'+source['content'],'allowed_mentions':{'parse':[]}}
+              embeds=[]
+              for e in source.get('embeds',[]):
+                  assert not any(e.get(k) for k in ['url','image','thumbnail','video'])
+                  embeds.append({k:e[k] for k in ('title','description','color','fields','footer') if k in e})
+              if embeds:payload['embeds']=embeds
+              assert 'http' not in json.dumps(payload).lower()
+              prior=[m for m in messages(tid) if m['author']['id']==bot and m['content']==payload['content']]
+              assert len(prior)<=1
+              dest=prior[0] if prior else d('POST','/channels/'+tid+'/messages',json=payload)
+              copied=d('GET',f"/channels/{tid}/messages/{dest['id']}")
+              assert copied['content']==payload['content'] and [e.get('description') for e in copied['embeds']]==[e.get('description') for e in embeds]
+              d('PATCH','/channels/'+src,json={'parent_id':archive['id'],'permission_overwrites':admin['permission_overwrites']})
+              after=channel(src)
+              assert after['parent_id']==archive['id'] and rows(after)==rows(admin)
+              assert {m['id'] for m in history}<={m['id'] for m in all_messages(src)}
+              checkpoint('archive-'+name,f"{len(history)} messages conservés, ressource intégrée {dest['id']}")
