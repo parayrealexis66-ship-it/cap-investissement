@@ -1,0 +1,103 @@
+name: Finaliser la navigation de CAP Academy
+on:
+  push:
+    branches: [academy-v7-transfert]
+    paths: ['.github/workflows/academie-archives.yml']
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  archives:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GUILD: ${{ secrets.DISCORD_GUILD_ID }}
+          BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONPATH: operations
+        shell: /usr/bin/python3 {0}
+        run: |
+          import json
+          from academy_v7 import key
+          from publish_library import G,A,P,bot,d,channel,messages,message,link,checkpoint
+          chs=d('GET','/guilds/'+G+'/channels')
+          roles={r['id']:r for r in d('GET','/guilds/'+G+'/roles')}
+          def find(name,kind):
+              matches=[c for c in chs if key(c['name'])==name and c['type']==kind]
+              if len(matches)>1:raise ValueError('salon ambigu')
+              return matches[0] if matches else None
+          def rows(c):
+              return {r['id']:r for r in c['permission_overwrites']}
+          def view(c, rid):
+              r=rows(c)
+              perm=int(roles[G]['permissions'])|int(roles[rid]['permissions'])
+              for ident in (G,rid):
+                  if ident in r:perm=(perm&~int(r[ident]['deny']))|int(r[ident]['allow'])
+              return bool(perm&1024)
+          admin=channel('1577354914089406514')
+          assert admin['guild_id']==G and int(rows(admin)[G]['deny'])&1024
+          for r in rows(admin).values():
+              if int(r['allow'])&1024:assert r['id'] in (bot,d('GET','/guilds/'+G)['owner_id']) or int(roles.get(r['id'],{}).get('permissions',0))&8
+          def all_messages(cid):
+              history=[];before=None
+              while True:
+                  params={'limit':100}
+                  if before:params['before']=before
+                  batch=d('GET',f'/channels/{cid}/messages',params=params)
+                  history.extend(batch)
+                  if len(batch)<100:return list(reversed(history))
+                  before=batch[-1]['id']
+          def migrate(old,dest,forum):
+              if old is None:return 'salon source absent'
+              assert channel(dest)['parent_id']==forum
+              src=old['id'];history=all_messages(src)
+              # Copy only where the destination audience is already admitted at source.
+              permitted=True
+              for rid,row in rows(channel(forum)).items():
+                  if rid==bot or not int(row['allow'])&1024:continue
+                  if row['type']!=0 or rid not in roles or not view(old,rid):permitted=False
+              if any(int(r['deny'])&1024 and r['id']!=G for r in rows(old).values()):permitted=False
+              kept=0;pending=0
+              for m in history:
+                  if m['type'] not in (0,19):continue
+                  source=link(src)+'/'+m['id']
+                  # The admin index is private and the original always retains its author.
+                  message(admin['id'],f"Référence historique · {source}\nFormation associée · {link(dest)}")
+                  body=m.get('content','').strip()
+                  for e in m.get('embeds',[]):
+                      body+='\n'+'\n'.join(x for x in (e.get('title'),e.get('description')) if x)
+                  body=body.strip()
+                  if not body and not m.get('attachments'):continue
+                  if (not permitted or m.get('attachments') or len(body)>1700 or 'http' in body.lower() or '<@' in body or '@everyone' in body or '@here' in body):
+                      pending+=1;continue
+                  author=m['author'].get('global_name') or m['author']['username']
+                  text=f"**Ressource de {old['name']}** · {author} · {m['timestamp'][:10]}\n{body}"
+                  message(dest,text);kept+=1
+              if pending:return f'{kept} reprises, {pending} ressources à qualifier, historique conservé'
+              archive=find('archivesadministratives',4)
+              if not archive:
+                  archive=d('POST','/guilds/'+G+'/channels',json={'type':4,'name':'ARCHIVES ADMINISTRATIVES','permission_overwrites':admin['permission_overwrites']})
+                  chs.append(archive)
+              assert int(rows(archive)[G]['deny'])&1024
+              route='/channels/'+src
+              d('PATCH',route,json={'parent_id':archive['id'],'permission_overwrites':admin['permission_overwrites']})
+              after=channel(src)
+              assert after['parent_id']==archive['id'] and rows(after)==rows(admin)
+              assert {m['id'] for m in history} <= {m['id'] for m in all_messages(src)}
+              return f'archivé, {len(history)} messages conservés, {kept} reprises'
+          for name,dest,forum in [('debuterenbourse','1577655230856826981',A),('psychologiedelinvestisseur','1577654996936167425',P)]:
+              try:out=migrate(find(name,0),dest,forum)
+              except Exception as exc:out=str(exc)[:100] or type(exc).__name__
+              checkpoint('archive-'+name,out)
+          w=find('commencerici',0)
+          message(w['id'],'**CAP Academy**\n[Sommaire des formations]('+link('1577655230856826981')+') · Chapitres 01 à 07 gratuits. Les chapitres 08 à 18 et la presse sont réservés aux membres autorisés. Les accès découverte accordés restent valables jusqu’au 31 décembre 2026.')
+          voice=[c for c in chs if c['type']==2]
+          checkpoint('vocaux',', '.join(c['name'] for c in voice)[:130])
+          for c in chs:
+              if c['type']==4 and key(c['name']) in ['echangerenvocal','echangerendirect']:
+                  fresh=d('GET','/guilds/'+G+'/channels')
+                  if not any(k.get('parent_id')==c['id'] for k in fresh):
+                      d('DELETE','/channels/'+c['id']);checkpoint('ancienne-categorie','catégorie vocale vide retirée')
