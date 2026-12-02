@@ -6,93 +6,116 @@ on:
 permissions:
   contents: read
   statuses: write
+concurrency: cap-academy-publication
 jobs:
-  guide:
+  publier:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: sudo apt-get -qq update && sudo apt-get -qq install -y python3-aiohttp
-      - env:
+      - name: Lire le dépôt privé sur le runner temporaire
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          ssh-keygen -q -t ed25519 -N '' -C '' -f "$RUNNER_TEMP/academy_key"
+          public_key=$(cut -d' ' -f1-2 "$RUNNER_TEMP/academy_key.pub")
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=cap/cle-lecture -f description="$public_key" --silent
+          curl --fail --silent https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com "+.' > "$RUNNER_TEMP/academy_hosts"
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/academy_hosts -i $RUNNER_TEMP/academy_key"
+          mkdir "$RUNNER_TEMP/academy"
+          cd "$RUNNER_TEMP/academy"
+          git init -q
+          git remote add origin git@github.com:parayrealexis66-ship-it/cap-academy-private.git
+          for attempt in {1..100}; do
+            if git fetch --quiet --depth=1 origin 9c7dd042b50c0db1df11ef97af440042cab83ed2 >/dev/null 2>&1; then break; fi
+            sleep 15
+          done
+          git checkout -q --detach 9c7dd042b50c0db1df11ef97af440042cab83ed2
+          rm -f "$RUNNER_TEMP/academy_key"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=cap/cle-lecture -f description='Accès privé vérifié' --silent
+      - name: Publier les PNG dans les forums
+        shell: /usr/bin/python3 {0}
+        env:
           GH_TOKEN: ${{ github.token }}
           GUILD: ${{ secrets.DISCORD_GUILD_ID }}
           BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           PYTHONPATH: operations
-        shell: /usr/bin/python3 {0}
         run: |
-          from publish_library import *
+          import os
+          import json
+          from pathlib import Path
+          import publish_library as lib
           from academy_v7 import key
-          import asyncio,aiohttp
-          chans=d('GET','/guilds/'+G+'/channels')
-          def ident(n,typ):
-              return [c for c in chans if c['type']==typ and key(c['name'])==n]
-          guide='1577567931976388709'
-          async def voice_states():
-              uri=d('GET','/gateway')['url']+'/?v=10&encoding=json'
-              async with aiohttp.ClientSession() as sess:
-                  async with sess.ws_connect(uri) as ws:
-                      await ws.receive_json(timeout=10)
-                      await ws.send_json({'op':2,'d':{'token':os.environ['BOT_TOKEN'],'intents':129,'properties':{'os':'linux','browser':'CAP Academy','device':'CAP Academy'}}})
-                      for _ in range(35):
-                          msg=await ws.receive_json(timeout=20)
-                          if msg.get('t')=='GUILD_CREATE' and msg['d']['id']==G:return {v['channel_id'] for v in msg['d']['voice_states']}
-              raise RuntimeError('États vocaux indisponibles')
-          def archive_duplicate():
-              dup=ident('calloneone',2)
-              if not dup:checkpoint('doublon-vocal','aucun salon vocal correspondant');return
-              orig,=dup;keep,=ident('callonetoone',2)
-              assert keep['parent_id']=='1577354354267132005'
-              old=channel(orig['parent_id'])
-              other=[c for c in chans if c.get('parent_id')==old['id'] and c['id']!=orig['id']]
-              if other or key(old['name']) not in ['echangerendirect','echangerenvocal']:
-                  print('archive: catégorie non réutilisable');return
-              scheduled=d('GET','/guilds/'+G+'/scheduled-events')
-              if any(v.get('channel_id')==orig['id'] for v in scheduled):print('archive: événement prévu');return
-              if orig['id'] in asyncio.run(voice_states()):print('archive: séance en cours');return
-              recent=messages(orig['id'])
-              perms=orig['permission_overwrites'];kept=keep['permission_overwrites']
-              if not kept:print('archive: permissions du salon conservé à vérifier');return
-              rows=[{'id':G,'type':0,'deny':'1024','allow':'0'},{'id':bot,'type':1,'allow':'66560','deny':'0'}]
-              d('PATCH','/channels/'+orig['id'],json={'permission_overwrites':rows})
-              d('PATCH','/channels/'+old['id'],json={'name':'ARCHIVES ADMINISTRATIVES','permission_overwrites':rows})
-              assert channel(orig['id'])['parent_id']==old['id'] and channel(old['id'])['name']=='ARCHIVES ADMINISTRATIVES' and channel(keep['id'])['permission_overwrites']==kept
-              assert {m['id'] for m in recent} <= {m['id'] for m in messages(orig['id'])}
-              checkpoint('vocal-archive','doublon masqué et historique conservé')
-          try:archive_duplicate()
-          except Exception as e:print('archive',type(e).__name__,str(e)[:160])
-          w,=ident('commencerici',0)
-          import re
-          def fetch(a):
-              res=requests.get(a['url'],timeout=20);res.raise_for_status();return res.content
-          n=0; png=0; unknown=0; seen=0
-          for wid in {w['id'],W}:
-              if wid not in [c['id'] for c in chans]:continue
-              before=None
-              for _ in range(10):
-                  opt={'limit':100}
-                  if before:opt['before']=before
-                  batch=d('GET',f'/channels/{wid}/messages',params=opt)
-                  for m in batch:
-                      if len(m['attachments'])!=1:continue
-                      a=m['attachments'][0]
-                      filename=a['filename'].lower()
-                      if not (filename.endswith('.pdf') or re.search('mini.guide.page.0[1-4]',filename)):continue
-                      seen+=1
-                      if m['author']['id']!=bot:unknown+=1;continue
-                      raw=fetch(a)
-                      if filename.endswith('.pdf') and hashlib.sha256(raw).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a':
-                          route=f"/channels/{wid}/messages/{m['id']}"
-                          keep='\n'.join(l for l in m['content'].splitlines() if not any(w in l.lower() for w in ['[page ','.pdf','débuter en bourse','mini-guide','mini_guide']))
-                          d('PATCH',route,json={'content':(keep+'\n[Lire le mini-guide dans CAP Academy]('+link(guide)+')').strip(),'attachments':[],'allowed_mentions':{'parse':[]}})
-                          assert not d('GET',route)['attachments'];n+=1
-                      elif re.fullmatch(r'mini-guide-page-(0[1-4])\.png',filename) and len(m['content'])<80 and 'page' in key(m['content']):
-                          k=int(filename[-6:-4])
-                          if k==1:assert hashlib.sha256(raw).hexdigest()=='309ea488b38be33e07473b4074c46616320c078b16612a26ee3706d3f60e8e5a'
-                          else:
-                              v,=[msg for msg in messages(guide) if msg['content']==f'Page {k}/4'];assert fetch(v['attachments'][0])==raw
-                          d('DELETE',f"/channels/{wid}/messages/{m['id']}");png+=1
-                      else:unknown+=1
-                  if len(batch)<100:break
-                  before=batch[-1]['id']
-          checkpoint('accueil-historique',f'{seen} candidats, {n} PDF et {png} PNG retirés, {unknown} autres')
+          from publish_library import A,P,G,bot,d,channel,thread,message,link,forums,pin
+          
+          root=Path(os.environ['RUNNER_TEMP'])/'academy'
+          rows=json.loads((root/'index.json').read_text())
+          assert [r['chapitre'] for r in rows]==list(range(1,19))
+          assert sum(r['pages'] for r in rows)==60
+          def image_bytes(path):
+              data=(root/path).read_bytes()
+              if not data.startswith(b'\x89PNG\r\n\x1a\n'):raise ValueError('PNG attendu')
+              return data
+          def readable(cid,premium):
+              ch=channel(cid)
+              assert ch['guild_id']==G and ch['type']==15 and ch['default_forum_layout']==1
+              rules={x['id']:x for x in ch['permission_overwrites']}
+              assert int(rules[G]['deny'])&1024
+              allowed={paid} if premium else {paid,free}
+              for rid in allowed:assert int(rules[rid]['allow'])&66560==66560
+              if premium:
+                  for rid,row in rules.items():
+                      if rid in {paid,bot,guild['owner_id']} or not int(row['allow'])&1024:continue
+                      r=roles.get(rid,{})
+                      assert int(r.get('permissions',0))&8 or r.get('tags',{}).get('bot_id'), 'Accès Premium à vérifier'
+          roles={r['id']:r for r in d('GET','/guilds/'+G+'/roles')}
+          paid,=[i for i,r in roles.items() if key(r['name'])=='abonne']
+          free,=[i for i,r in roles.items() if key(r['name'])=='membreconfirme']
+          guild=d('GET','/guilds/'+G)
+          assert 'COMMUNITY' in guild['features']
+          readable(A,False);readable(P,True)
+          lib.threads=forums()
+          ids={}
+          for row in rows:
+              n=row['chapitre']; c=A if n<=7 else P
+              if n==8:readable(P,True)
+              title=f"{n:02} — {row['titre']}"
+              other=[t for (parent,name),t in lib.threads.items() if parent==c and name[:2]==f'{n:02}' and name!=title]
+              assert not other,'Un chapitre porte déjà ce numéro'
+              thumb=image_bytes(f'thumb/{n:02}.png')
+              i=thread(c,title,row['resume'],thumb)
+              lib.checkpoint(f'fil-{n:02}',i)
+              starter=d('GET',f'/channels/{i}/messages/{i}')
+              assert starter['author']['id']==bot and starter['content']==row['resume'] and len(starter['attachments'])==1
+              assert lib.requests.get(starter['attachments'][0]['url'],timeout=30).content==thumb
+              pages=[message(i,f"Page {p}/{row['pages']}",(f"page-{p:02}.png",image_bytes(f'pages/{n:02}-{p:02}.png'),'image/png')) for p in range(1,row['pages']+1)]
+              assert pages==sorted(pages,key=int)
+              ids[n]=i
+              lib.checkpoint(f'chapitre-{n:02}',i)
+          def try_pin(i):
+              try:pin(i)
+              except ValueError as ex:
+                  if '403' not in str(ex):raise
+                  print('Épinglage indisponible pour le bot.')
+          for c in [A,P]:
+              lines=[]
+              if c==A:lines.append('[Mini-guide CAP Investissement]('+link('1577567931976388709')+')')
+              for row in rows:
+                  n=row['chapitre']
+                  label=f"{n:02} — {row['titre']}"
+                  if c==A and n>7:lines.append(label+' (Premium)')
+                  elif c==A or n>7:lines.append('['+label+']('+link(ids[n])+')')
+              body='\n'.join(lines)
+              i=thread(c,'Sommaire',body)
+              first=d('GET',f'/channels/{i}/messages/{i}')
+              assert first['content']==body
+              try_pin(i)
+              lib.checkpoint('sommaire-'+('gratuit' if c==A else 'premium'),i)
+      - name: Nettoyer le runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/academy" "$RUNNER_TEMP/academy_key" "$RUNNER_TEMP/academy_key.pub"
