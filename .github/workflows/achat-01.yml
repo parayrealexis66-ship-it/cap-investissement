@@ -1,0 +1,51 @@
+name: Publication unique dans Mes achats
+on:
+  push:
+    branches: ['publication/achat-sndk-01']
+    paths: ['.github/workflows/achat-01.yml']
+permissions: {}
+concurrency: cap-achat-01
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Publier puis relire
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          READ: ${{ secrets.CAP_ACADEMY_READ_TOKEN }}
+        shell: python
+        run: |
+          import os, requests, time
+          repo = 'parayrealexis66-ship-it/cap-academy-private'
+          r = requests.get(f'https://api.github.com/repos/{repo}/contents/publications/achat-01.json',params={'ref':'4404489b2f78c32dd2904e87cbe2d7b41e9490b3'},headers={'Authorization':'Bearer '+os.environ['READ'],'Accept':'application/vnd.github.raw+json'},timeout=25)
+          r.raise_for_status()
+          p = r.json()
+          guild = '1569800096953139321'
+          ch = '1571448243932368958'
+          def api(method, path, **kw):
+              for i in range(5):
+                  r = requests.request(method, 'https://discord.com/api/v10'+path, headers={'Authorization':'Bot '+os.environ['BOT']}, timeout=30, **kw)
+                  if r.status_code != 429:
+                      r.raise_for_status()
+                      return r.json()
+                  time.sleep(r.json()['retry_after']+.5)
+              raise RuntimeError('limite Discord')
+          dest = api('GET','/channels/'+ch)
+          assert dest['guild_id']==guild and 'mes-achats' in dest['name'] and dest['type']==0
+          path='/channels/'+ch+'/messages'
+          args={'limit':100}
+          found=[]
+          while True:
+              page=api('GET',path,params=args)
+              found.extend(m for m in page if any(e.get('title')==p['embeds'][0]['title'] for e in m.get('embeds',[])))
+              if len(page)<100: break
+              args['before']=page[-1]['id']
+          assert len(found)<=1
+          m=found[0] if found else api('POST',path,json=p)
+          m=api('GET',path+'/'+m['id'])
+          assert m['channel_id']==ch and len(m['embeds'])==1 and not m['mention_everyone']
+          e=m['embeds'][0]
+          assert e['title']==p['embeds'][0]['title'] and e['description']==p['embeds'][0]['description']
+          assert [f['value'] for f in e['fields']]==[f['value'] for f in p['embeds'][0]['fields']]
+          print('RECU https://discord.com/channels/'+guild+'/'+ch+'/'+m['id'])
