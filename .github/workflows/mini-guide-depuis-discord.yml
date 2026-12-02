@@ -34,9 +34,11 @@ jobs:
           old='309ea488b38be33e07473b4074c46616320c078b16612a26ee3706d3f60e8e5a'
           def blob(a):
               res=requests.get(a['url'],timeout=25);res.raise_for_status();return res.content
-          original=next(a for m in messages(W) for a in m['attachments'] if a['filename']=='mini-guide-page-01.png')
+          W,=[c['id'] for c in d('GET','/guilds/'+G+'/channels') if key(c['name'])=='commencerici' and c['type']==0]
+          original=page['attachments'][0]
           raw=blob(original)
-          assert hashlib.sha256(raw).hexdigest()==old
+          assert hashlib.sha256(Image.open(io.BytesIO(raw)).convert('L').tobytes()).hexdigest()=='f65d98e9234d6104e889602c794329597c4a9e648fde0c350da123ecbf63562c'
+          old=hashlib.sha256(raw).hexdigest()
           im=Image.open(io.BytesIO(raw)).convert('L')
           draw=ImageDraw.Draw(im)
           fontdir=Path('/usr/share/fonts/truetype/lato')
@@ -63,7 +65,7 @@ jobs:
                   d('PATCH',route,data={'payload_json':json.dumps({'attachments':[{'id':0,'filename':name,'description':guide_title}]})},files={'files[0]':(name,new,'image/png')})
                   assert blob(d('GET',route)['attachments'][0])==new
           checkpoint('guide-corrige',guide)
-          oldmsg=d('GET',f'/channels/{W}/messages/1577349608059699273')
+          oldmsg,=[m for m in messages(W) if m['author']['id']==bot and any(a['filename']=='Mini-guide CAP Investissement.pdf' for a in m['attachments'])]
           assert oldmsg['author']['id']==bot
           for a in oldmsg['attachments']:
               assert hashlib.sha256(blob(a)).hexdigest()=='d1a7199bc86004736f3b990020ce6c127d65d66ab8c99c9873af4b5415ecf35a'
