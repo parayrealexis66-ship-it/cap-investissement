@@ -15,29 +15,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Lire le dépôt privé sur le runner temporaire
+      - name: Lire les supports avec le jeton limité au dépôt privé
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.CAP_ACADEMY_READ_TOKEN }}
         shell: bash
         run: |
           set -eu
           umask 077
-          ssh-keygen -q -t ed25519 -N '' -C '' -f "$RUNNER_TEMP/academy_key"
-          public_key=$(cut -d' ' -f1-2 "$RUNNER_TEMP/academy_key.pub")
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=cap/cle-lecture -f description="$public_key" --silent
-          curl --fail --silent https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com "+.' > "$RUNNER_TEMP/academy_hosts"
-          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/academy_hosts -i $RUNNER_TEMP/academy_key"
-          mkdir "$RUNNER_TEMP/academy"
-          cd "$RUNNER_TEMP/academy"
-          git init -q
-          git remote add origin git@github.com:parayrealexis66-ship-it/cap-academy-private.git
-          for attempt in {1..100}; do
-            if git fetch --quiet --depth=1 origin 9c7dd042b50c0db1df11ef97af440042cab83ed2 >/dev/null 2>&1; then break; fi
-            sleep 15
-          done
-          git checkout -q --detach 9c7dd042b50c0db1df11ef97af440042cab83ed2
-          rm -f "$RUNNER_TEMP/academy_key"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=cap/cle-lecture -f description='Accès privé vérifié' --silent
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::CAP_ACADEMY_READ_TOKEN doit être configuré dans les secrets Actions du dépôt du bot."
+            exit 1
+          fi
+          repo=parayrealexis66-ship-it/cap-academy-private
+          visibility=$(gh api "repos/$repo" --jq .visibility)
+          test "$visibility" = private
+          mkdir -p "$RUNNER_TEMP/academy"
+          gh api "repos/$repo/tarball/9c7dd042b50c0db1df11ef97af440042cab83ed2" | tar -xz --strip-components=1 -C "$RUNNER_TEMP/academy"
       - name: Publier les PNG dans les forums
         shell: /usr/bin/python3 {0}
         env:
