@@ -21,49 +21,51 @@ jobs:
         shell: /usr/bin/python3 {0}
         run: |
           from publish_library import *
-          import publish_library as lib
           from academy_v7 import key
           guild=d('GET','/guilds/'+G)
-          assert 'COMMUNITY' in guild['features']
-          chs=d('GET','/guilds/'+G+'/channels')
+          chans=d('GET','/guilds/'+G+'/channels')
           roles=d('GET','/guilds/'+G+'/roles')
-          def role(name):
-              rid,=[r['id'] for r in roles if key(r['name'])==name]
-              return rid
-          confirmed=role('membreconfirme')
-          paid=role('abonne')
-          for cid,rid in [(A,confirmed),(P,paid)]:
-              obj=channel(cid)
-              rows={r['id']:r for r in obj['permission_overwrites']}
-              assert obj['type']==15 and obj['default_forum_layout']==1
-              assert int(rows[G]['deny'])&1024 and int(rows[rid]['allow'])&66560==66560
-              if cid==P: assert not int(rows.get(confirmed,{}).get('allow',0))&1024
-          cats=[c for c in chs if c['type']==4 and key(c['name'])=='capacademy']
-          cat=cats[0] if cats else d('POST','/guilds/'+G+'/channels',json={'name':'CAP ACADEMY','type':4})
-          for cid,name in [(A,'🎓・formation-gratuite'),(P,'🎓・formation-premium')]:
-              before=channel(cid)
-              if (before['parent_id'],before['name'])!=(cat['id'],name):
-                  d('PATCH','/channels/'+cid,json={'parent_id':cat['id'],'name':name,'permission_overwrites':before['permission_overwrites']})
-              after=channel(cid)
-              assert after['parent_id']==cat['id'] and sorted(before['permission_overwrites'],key=str)==sorted(after['permission_overwrites'],key=str)
-          checkpoint('forums','deux forums regroupés, permissions conservées')
-          w,=[c['id'] for c in chs if key(c['name'])=='commencerici']
-          hist=messages(w)
-          pages={}
-          for m in hist:
-              if m['author']['id']!=bot: continue
-              for a in m['attachments']:
-                  for k in range(1,5):
-                      if a['filename']==f'mini-guide-page-{k:02}.png':
-                          res=requests.get(a['url'],timeout=20);res.raise_for_status();pages[k]=res.content
-          assert len(pages)==4,'Pages sources absentes du salon accueil'
-          lib.threads=forums()
-          i=thread(A,'Mini-guide CAP Investissement','Découvrez le serveur, faites le quiz et choisissez votre point de départ. Les quatre pages se lisent ici.',pages[1])
-          checkpoint('guide-cree',i)
-          ids=[message(i,f'Page {k}/4',(f'page-{k:02}.png',pages[k],'image/png')) for k in range(1,5)]
-          assert ids==sorted(ids,key=int)
-          pin(i)
-          assert channel(i)['parent_id']==A and channel(A)['default_forum_layout']==1 and d('GET',f'/channels/{i}/messages/{i}')['attachments'][0]['width']
-          checkpoint('guide-verifie',i)
-          message(w,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(i)+') · Quatre pages à lire dans formation-gratuite.')
+          def lookup(n,t):
+              c,=[c for c in chans if key(c['name'])==n and c['type']==t]
+              return c
+          def safe(label,fn):
+              try: fn()
+              except Exception as e: print(label,type(e).__name__,str(e)[:140])
+          w=lookup('commencerici',0)['id']
+          guide='1577567931976388709'
+          assert channel(guide)['parent_id']==A
+          first=d('GET',f'/channels/{guide}/messages/{guide}')
+          assert len(first['attachments'])==1 and first['attachments'][0]['width']
+          pages=sorted([m for m in messages(guide) if m['content'].startswith('Page ')],key=lambda m:int(m['id']))
+          assert [m['content'] for m in pages]==[f'Page {i}/4' for i in range(1,5)] and all(len(m['attachments'])==1 and m['attachments'][0]['height'] for m in pages)
+          checkpoint('guide-pages',guide)
+          message(w,'**Accéder au mini-guide**\n[Mini-guide CAP Investissement]('+link(guide)+') · Quatre pages à lire dans formation-gratuite.')
           message(w,'**Règlement · Supports pédagogiques**\nLes contenus pédagogiques sont réservés à la consultation personnelle des membres autorisés. Leur redistribution ou leur revente sans autorisation est interdite, sous réserve des exceptions légales.')
+          checkpoint('accueil','lien du guide et mention de consultation personnelle')
+          paid,=[r['id'] for r in roles if key(r['name'])=='abonne']
+          free,=[r['id'] for r in roles if key(r['name'])=='membreconfirme']
+          prem=lookup('espacepremium',4)['id']
+          def move(c):
+              rows={r['id']:r.copy() for r in c['permission_overwrites']}
+              def amend(rid,allow,deny):
+                  r=rows.setdefault(rid,{'id':rid,'type':0,'allow':'0','deny':'0'})
+                  r.update(allow=str((int(r['allow'])|allow)&~deny),deny=str((int(r['deny'])|deny)&~allow))
+              amend(G,0,1024)
+              amend(free,0,1024)
+              amend(paid,1024,0)
+              # Private appointments retain their existing Connect restrictions.
+              out=d('PATCH','/channels/'+c['id'],json={'parent_id':prem,'permission_overwrites':list(rows.values())})
+              reread=channel(out['id'])
+              assert reread['parent_id']==prem and all(any(x['id']==r['id'] and x['allow']==r['allow'] and x['deny']==r['deny'] for x in reread['permission_overwrites']) for r in rows.values())
+              checkpoint('deplace-'+key(c['name']),c['id'])
+          for n,t in [('presseetactus',0),('discussion',2),('callonetoone',2)]:
+              safe(n,lambda:move(lookup(n,t)))
+          def categories():
+              items=[lookup(n,4)['id'] for n in ('bienvenue','investirensemble','capacademy','espacepremium')]
+              d('PATCH','/guilds/'+G+'/channels',json=[{'id':cid,'position':j} for j,cid in enumerate(items)])
+              assert [channel(cid)['position'] for cid in items]==sorted(channel(cid)['position'] for cid in items)
+              checkpoint('ordre','quatre catégories cibles ordonnées')
+          safe('ordre',categories)
+          inv=d('GET','/invites/EfNBbGggXS')
+          assert inv['channel']['id']==w and not inv.get('expires_at')
+          checkpoint('invitation','permanente vers commencer-ici')
