@@ -1,0 +1,72 @@
+name: Publication ponctuelle Watchlist Bitcoin
+on:
+  push:
+    branches: ['publication/btc-20261203']
+    paths: ['.github/workflows/watchlist-btc-once.yml']
+permissions: {}
+concurrency: watchlist-btc-20261202
+jobs:
+  publication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publier et relire le message
+        shell: python
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          READ: ${{ secrets.CAP_ACADEMY_READ_TOKEN }}
+        run: |
+          import base64, json, os, time, unicodedata
+          import requests
+          guild = "1569800096953139321"
+          api = "https://discord.com/api/v10"
+          bot = requests.Session()
+          bot.headers["Authorization"] = "Bot " + os.environ["BOT"]
+          def get(path, **params):
+              for attempt in range(5):
+                  r = bot.get(api + path, params=params, timeout=20)
+                  if r.status_code != 429:
+                      r.raise_for_status()
+                      return r.json()
+                  time.sleep(r.json()["retry_after"] + 0.3)
+              raise RuntimeError("Discord rate limit")
+          r = requests.get("https://api.github.com/repos/parayrealexis66-ship-it/cap-academy-private/contents/watchlist/btc.json", params={"ref":"7cb7cc4163bb248c605fde733c52975f016d6a9e"},headers={"Authorization":"Bearer "+os.environ["READ"],"Accept":"application/vnd.github.raw+json"},timeout=30)
+          r.raise_for_status()
+          package = r.json()
+          payload = package["message"]
+          title = payload["embeds"][0]["title"]
+          channels = get("/guilds/"+guild+"/channels")
+          def words(name):
+              return "".join(c for c in unicodedata.normalize("NFKD",name).lower() if c.isascii() and c.isalnum())
+          premium = {c["id"] for c in channels if c["type"]==4 and words(c["name"])=="espacepremium"}
+          matches = [c["id"] for c in channels if c["type"]==0 and words(c["name"])=="watchlist" and c.get("parent_id") in premium]
+          if len(matches)!=1:
+              raise RuntimeError("Watchlist Premium introuvable ou ambigue")
+          ch = matches[0]
+          path = "/channels/"+ch+"/messages"
+          before = {}
+          found = []
+          while True:
+              rows = get(path,limit=100,**before)
+              found.extend(m for m in rows if any(e.get("title","").casefold()==title.casefold() for e in m.get("embeds",[])))
+              if len(rows)<100: break
+              before={"before":rows[-1]["id"]}
+          if len(found)>1: raise RuntimeError("Doublons existants")
+          if not found:
+              files = {"files["+str(i)+"]":(f["filename"],base64.b64decode(package["files"][i],validate=True),"image/webp") for i,f in enumerate(payload["attachments"])}
+              payload.update(nonce="btc-watch-20261203",enforce_nonce=True)
+              for attempt in range(4):
+                  r=bot.post(api+path,data={"payload_json":json.dumps(payload)},files=files,timeout=45)
+                  if r.status_code!=429: break
+                  time.sleep(r.json()["retry_after"]+0.3)
+              r.raise_for_status()
+              mid=r.json()["id"]
+          else: mid=found[0]["id"]
+          print("MESSAGE https://discord.com/channels/"+guild+"/"+ch+"/"+mid,flush=True)
+          for attempt in range(5):
+              m=get(path+"/"+mid)
+              e=m["embeds"][0]
+              if len(m["embeds"])==1 and e.get("title")==title and "Bitcoin_Monthly.webp" in e.get("image",{}).get("url","") and e["image"].get("width",0)>0 and not m["mention_everyone"]:
+                  print("VERIFIED monthly chart");break
+              time.sleep(2)
+          else: raise RuntimeError("Affichage a verifier")
