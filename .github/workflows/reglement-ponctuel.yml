@@ -1,0 +1,48 @@
+name: Règlement pédagogique de la communauté
+on:
+  push:
+    branches: ['publication/reglement-20261203']
+    paths: ['.github/workflows/reglement-ponctuel.yml']
+permissions: {}
+concurrency: reglement-cap-20261203
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Publier et vérifier le règlement
+        shell: python
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          READ: ${{ secrets.CAP_ACADEMY_READ_TOKEN }}
+        run: |
+          import os, requests, unicodedata, time
+          r=requests.get('https://api.github.com/repos/parayrealexis66-ship-it/cap-academy-private/contents/publications/reglement.txt',params={'ref':'aa331e076f2a1f66320f71d5730486adb4297a01'},headers={'Authorization':'Bearer '+os.environ['READ'],'Accept':'application/vnd.github.raw+json'},timeout=25)
+          r.raise_for_status()
+          msg=r.content.decode()
+          assert len(msg)<=2000
+          g='1569800096953139321'
+          def api(method,path,**kw):
+              for i in range(5):
+                  r=requests.request(method,'https://discord.com/api/v10'+path,headers={'Authorization':'Bot '+os.environ['BOT']},timeout=30,**kw)
+                  if r.status_code!=429:
+                      r.raise_for_status()
+                      return r.json()
+                  time.sleep(r.json()['retry_after']+.3)
+              raise RuntimeError('limite Discord')
+          def norm(s):
+              return ''.join(c for c in unicodedata.normalize('NFKD',s).lower() if c.isascii() and c.isalnum())
+          guild=api('GET','/guilds/'+g)
+          chans=api('GET','/guilds/'+g+'/channels')
+          target=guild.get('rules_channel_id')
+          candidates=[c for c in chans if c['type']==0 and norm(c['name']) in ('rules','regles','reglement','rooms','reglesduserveur','serverrules')]
+          if any(c['id']==target for c in candidates): ch=target
+          elif len(candidates)==1: ch=candidates[0]['id']
+          else:
+              print('CANDIDATES',[(c['id'],c['name']) for c in chans if c['type']==0]);raise RuntimeError('salon a identifier')
+          path='/channels/'+ch+'/messages'
+          old=next((m for m in api('GET',path,params={'limit':100}) if m['content']==msg),None)
+          m=old or api('POST',path,json={'content':msg,'allowed_mentions':{'parse':[]},'nonce':'reglement-cap-20261203','enforce_nonce':True})
+          m=api('GET',path+'/'+m['id'])
+          assert m['content']==msg and m['channel_id']==ch and not m['mention_everyone']
+          print('RECU https://discord.com/channels/'+g+'/'+ch+'/'+m['id'])
