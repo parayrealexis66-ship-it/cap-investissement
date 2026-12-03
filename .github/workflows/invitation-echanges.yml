@@ -1,0 +1,43 @@
+name: Invitation dans Échanges
+on:
+  push:
+    branches: ['publication/invitation-echanges-20261203']
+    paths: ['.github/workflows/invitation-echanges.yml']
+permissions: {}
+concurrency: invitation-echanges-20261203
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Publier et vérifier
+        shell: python
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          READ: ${{ secrets.CAP_ACADEMY_READ_TOKEN }}
+        run: |
+          import os, requests, unicodedata, time
+          r=requests.get('https://api.github.com/repos/parayrealexis66-ship-it/cap-academy-private/contents/publications/invitation-echanges.txt',params={'ref':'8fe050f8e79ce684dca538be4a6f56905d64b3b2'},headers={'Authorization':'Bearer '+os.environ['READ'],'Accept':'application/vnd.github.raw+json'},timeout=25)
+          r.raise_for_status()
+          msg=r.content.decode('utf-8')
+          assert 0<len(msg)<=2000
+          guild='1569800096953139321'
+          def api(method,path,**kw):
+              for i in range(5):
+                  r=requests.request(method,'https://discord.com/api/v10'+path,headers={'Authorization':'Bot '+os.environ['BOT']},timeout=30,**kw)
+                  if r.status_code!=429:
+                      r.raise_for_status()
+                      return r.json()
+                  time.sleep(r.json()['retry_after']+.3)
+              raise RuntimeError('limite Discord')
+          def norm(s):
+              return ''.join(c for c in unicodedata.normalize('NFKD',s).lower() if c.isascii() and c.isalnum())
+          channels=api('GET','/guilds/'+guild+'/channels')
+          parents={c['id'] for c in channels if c['type']==4 and norm(c['name'])=='investirensemble'}
+          ch,=[c['id'] for c in channels if c['type']==0 and norm(c['name'])=='echanges' and c.get('parent_id') in parents]
+          path='/channels/'+ch+'/messages'
+          old=next((m for m in api('GET',path,params={'limit':100}) if m['content']==msg),None)
+          m=old or api('POST',path,json={'content':msg,'allowed_mentions':{'parse':[]},'nonce':'cap-echanges-20261203','enforce_nonce':True,'flags':4})
+          m=api('GET',path+'/'+m['id'])
+          assert m['content']==msg and m['channel_id']==ch and not m['mention_everyone']
+          print('RECU https://discord.com/channels/'+guild+'/'+ch+'/'+m['id'])
