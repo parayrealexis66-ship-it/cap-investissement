@@ -51,8 +51,10 @@ jobs:
           m=next((x for x in api('GET',p) if x['content']==msg),None) or api('POST',p,json=dict(content=msg,allowed_mentions=dict(parse=[]),nonce='cap-courtier-dec26',enforce_nonce=True))
           api('PUT',p+'/pins/'+m['id'])
           assert api('GET',p+'/'+m['id'])['pinned']
-          old='/channels/'+w+'/messages/1578455734281306233'
-          v=api('GET',old)['content']
+          pins=api('GET','/channels/'+w+'/messages/pins')['items']
+          oldmsg=next((x['message'] for x in pins if x['message']['content'].startswith('**Par quoi commencer pour investir ?**')), {})
+          v=oldmsg.get('content','')
+          old='/channels/'+w+'/messages/'+oldmsg.get('id','')
           if '**3 · Choisis ton courtier.**' in v:
            start,end=v.split('**3 · Choisis ton courtier.**',1)
            end=end.split('\n\n',1)[1]
