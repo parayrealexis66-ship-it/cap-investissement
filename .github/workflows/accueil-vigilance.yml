@@ -1,0 +1,43 @@
+name: Vigilance accueil
+on:
+  push:
+    branches: [publication/bienvenue-investisseur]
+    paths: [.github/workflows/accueil-vigilance.yml]
+permissions: {}
+jobs:
+  accueil:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Actualiser la vigilance
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+        shell: python
+        run: |
+          import os, requests
+          s=requests.Session()
+          s.headers['Authorization']='Bot '+os.environ['BOT']
+          c='1576556225716555808'
+          p='https://discord.com/api/v10/channels/'+c+'/messages'
+          def get(url):
+           r=s.get(url,timeout=20)
+           r.raise_for_status()
+           return r.json()
+          me=get('https://discord.com/api/v10/users/@me')['id']
+          note='**Attention aux faux comptes**\nCAP Investissement ne vous contactera jamais spontanément en message privé pour vous demander vos coordonnées, vos identifiants, un code de vérification ou un virement. Si quelqu’un vous contacte en notre nom, ne cliquez sur aucun lien. Signalez le message à Discord et prévenez-nous dans le serveur.'
+          items=get(p+'/pins')['items']
+          m=next((x['message'] for x in items if x['message']['author']['id']==me and x['message']['content'].startswith('**Par quoi commencer')),None)
+          if not m: m=next((x for x in get(p+'?limit=100') if x['author']['id']==me and x['content'].startswith('**Bienvenue sur CAP Investissement')),None)
+          if m and len(m['content']+'\n\n'+note)<=2000:
+           url=p+'/'+m['id']
+           if note not in m['content']:
+            r=s.patch(url,json={'content':m['content']+'\n\n'+note,'allowed_mentions':{'parse':[]}})
+            r.raise_for_status()
+          else:
+           m=next((x for x in get(p+'?limit=100') if x['content']==note),None)
+           if not m:
+            r=s.post(p,json={'content':note,'allowed_mentions':{'parse':[]},'nonce':'cap-vigilance-202612','enforce_nonce':True})
+            r.raise_for_status()
+            m=r.json()
+           url=p+'/'+m['id']
+          assert note in get(url)['content']
+          print('https://discord.com/channels/1569800096953139321/'+c+'/'+m['id'])
