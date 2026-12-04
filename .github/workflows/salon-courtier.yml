@@ -1,0 +1,60 @@
+name: Salon courtier après validation
+on:
+  push:
+    branches: [publication/bienvenue-investisseur]
+    paths: [.github/workflows/salon-courtier.yml]
+permissions: {}
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configurer et vérifier le salon courtier
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+        shell: python
+        run: |
+          import os,time,requests
+          s=requests.Session()
+          s.headers['Authorization']='Bot '+os.environ['BOT']
+          def api(method,path,**kw):
+           for i in range(5):
+            r=s.request(method,'https://discord.com/api/v10'+path,timeout=20,**kw)
+            if r.status_code!=429: break
+            time.sleep(r.json().get('retry_after',2)+0.4)
+           if not r.ok: raise RuntimeError((r.status_code,r.text[:700]))
+           return r.json() if r.content else None
+          g='1569800096953139321'
+          w='1576556225716555808'
+          gp='/guilds/'+g
+          channels=api('GET',gp+'/channels')
+          welcome=next(c for c in channels if c['id']==w)
+          role,=[r for r in api('GET',gp+'/roles') if r['name'].casefold()=='membre confirmé']
+          bot=api('GET','/users/@me')['id']
+          name='🏦・jinvestis-via-trade-republic'
+          over=[dict(id=g,type=0,deny=str(1024+2048),allow='0'),dict(id=role['id'],type=0,allow=str(1024+65536),deny='0'),dict(id=bot,type=1,allow=str(1024+2048+65536),deny='0')]
+          c=next((x for x in channels if x['name']==name and x['parent_id']==welcome['parent_id']),None)
+          if c is None: c=api('POST',gp+'/channels',json=dict(type=0,name=name,parent_id=welcome['parent_id'],permission_overwrites=over))
+          cid=c['id']
+          cs=sorted([x for x in channels if x.get('parent_id')==welcome['parent_id'] and x['type']==0 and x['id']!=cid],key=lambda x:(x['position'],int(x['id'])))
+          ids=[x['id'] for x in cs]
+          ids.insert(ids.index(w)+1,cid)
+          base=min(x['position'] for x in cs)
+          api('PATCH',gp+'/channels',json=[dict(id=id,position=base+i) for i,id in enumerate(ids)])
+          c=api('GET','/channels/'+cid)
+          ow={x['id']:x for x in c['permission_overwrites']}
+          assert set(ow)=={g,role['id'],bot} and int(ow[g]['deny'])&1024 and int(ow[role['id']]['allow'])&1024
+          ordered=sorted([x for x in api('GET',gp+'/channels') if x.get('parent_id')==welcome['parent_id'] and x['type']==0],key=lambda x:(x['position'],int(x['id'])))
+          order=[x['id'] for x in ordered]
+          assert order[order.index(w)+1]==cid
+          p='/channels/'+cid+'/messages'
+          msg="**J’investis via Trade Republic**\n\nPour mon compte-titres, j’utilise Trade Republic. Si tu débutes, prends le temps de comparer les frais, les placements disponibles et le service qui te convient avant de choisir ton courtier.\n\n**Offre de fin d’année 2026**\nTrade Republic annonce jusqu’à **500 € en actions** pour les nouveaux clients éligibles qui s’inscrivent avant le **3 janvier 2027**. Le montant dépend du tirage. Pour conserver le bonus, l’offre prévoit un versement de **100 €** et **trois investissements dans les 21 jours**. Le parrain peut également recevoir un bonus lors d’un parrainage éligible.\n\nInvestir comporte un risque de perte en capital. Une prime ne devrait jamais te pousser à passer un ordre que tu n’aurais pas passé autrement.\n\nAlexis"
+          m=next((x for x in api('GET',p) if x['content']==msg),None) or api('POST',p,json=dict(content=msg,allowed_mentions=dict(parse=[]),nonce='cap-courtier-dec26',enforce_nonce=True))
+          api('PUT',p+'/pins/'+m['id'])
+          assert api('GET',p+'/'+m['id'])['pinned']
+          old='/channels/'+w+'/messages/1578455734281306233'
+          v=api('GET',old)['content']
+          if '**3 · Choisis ton courtier.**' in v:
+           start,end=v.split('**3 · Choisis ton courtier.**',1)
+           end=end.split('\n\n',1)[1]
+           api('PATCH',old,json={'content':start+'**3 · Choisis ton courtier.** Une fois ton accès validé, retrouve mon retour personnel dans <#'+cid+'>.\n\n'+end,'allowed_mentions':{'parse':[]}})
+          print('https://discord.com/channels/'+g+'/'+cid+'/'+m['id'])
