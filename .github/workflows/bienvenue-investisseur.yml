@@ -1,0 +1,42 @@
+name: Accueil investisseur long terme
+on:
+  push:
+    branches: [publication/bienvenue-investisseur]
+    paths: [.github/workflows/bienvenue-investisseur.yml]
+permissions: {}
+jobs:
+  accueil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Publier et vérifier le message de bienvenue
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+        shell: python
+        run: |
+          import os, requests, unicodedata
+          s=requests.Session()
+          s.headers.update({'Authorization':'Bot '+os.environ['BOT']})
+          base='https://discord.com/api/v10'
+          def call(method,path,**kw):
+           r=s.request(method,base+path,timeout=20,**kw)
+           r.raise_for_status()
+           return r.json() if r.content else None
+          g='1569800096953139321'
+          cs=call('GET',f'/guilds/{g}/channels')
+          def norm(v):
+           return ''.join(c for c in unicodedata.normalize('NFKD',v.lower()) if c.isascii() and c.isalnum())
+          c,=[c for c in cs if c['type']==0 and norm(c['name'])=='commencerici']
+          role,=[r for r in call('GET',f'/guilds/{g}/roles') if r['id']==g]
+          perm=int(role['permissions'])
+          for ow in c['permission_overwrites']:
+           if ow['id']==g: perm=(perm & ~int(ow['deny']))|int(ow['allow'])
+          assert perm & 1024 and perm & 65536, 'Accueil inaccessible aux nouveaux membres'
+          path='/channels/'+c['id']+'/messages'
+          msg="**Bienvenue sur CAP Investissement 👋**\n\nQue tu arrives d’Instagram ou d’ailleurs, bienvenue ! Je suis un investisseur de long terme. Je ne suis pas un trader. Quand je regarde une entreprise, la première question que je me pose est simple : est-ce que j’aurais envie d’en détenir une part pendant plusieurs années, et pourquoi ?\n\nPour moi, investir intelligemment, c’est comprendre ce qu’on achète, savoir quel risque on accepte et parfois décider d’attendre. Ici, je partage mes analyses, mes décisions et aussi mes erreurs pour qu’on puisse en discuter ensemble.\n\nSi tu souhaites apprendre ou être accompagné dans ta réflexion, tu es au bon endroit. Mes achats reflètent mes objectifs et ma tolérance au risque. Chacun prend ses propres décisions, à son rythme.\n\n**Pour commencer**, une fois ton accès validé, viens me mentionner dans <#1569800097565249628> avec une entreprise que tu suis ou une question que tu n’as jamais osé poser. Ce sera un plaisir d’en discuter avec toi !\n\nAlexis"
+          past=call('GET',path,params={'limit':100})
+          m=next((m for m in past if m['content']==msg),None)
+          if m is None: m=call('POST',path,json={'content':msg,'allowed_mentions':{'parse':[]},'nonce':'cap-bienvenue-lt-202612','enforce_nonce':True})
+          check=call('GET',path+'/'+m['id'])
+          assert check['content']==msg
+          print('https://discord.com/channels/'+g+'/'+c['id']+'/'+m['id'])
