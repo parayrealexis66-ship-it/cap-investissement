@@ -1,0 +1,47 @@
+name: Premiers pas en investissement
+on:
+  push:
+    branches: [publication/bienvenue-investisseur]
+    paths: [.github/workflows/premiers-pas.yml]
+permissions: {}
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Publier et vérifier l’épingle
+        env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+        shell: python
+        run: |
+          import os,time,requests
+          s=requests.Session()
+          s.headers['Authorization']='Bot '+os.environ['BOT']
+          def api(method,path,**kw):
+           for i in range(5):
+            r=s.request(method,'https://discord.com/api/v10'+path,timeout=20,**kw)
+            if r.status_code!=429: break
+            time.sleep(r.json().get('retry_after',2)+0.3)
+           r.raise_for_status()
+           return r.json() if r.content else None
+          g='1569800096953139321'
+          c='1576556225716555808'
+          p='/channels/'+c+'/messages'
+          head='**Par quoi commencer pour investir ?**'
+          channels=api('GET','/guilds/'+g+'/channels')
+          forum=next(x for x in channels if x['type']==15 and 'gratuit' in x['name'].lower())
+          msg=head+'\n\nBienvenue ! Avant de choisir une action ou une application, prends cinq minutes pour répondre à trois questions. **Pourquoi veux-tu investir ? Quand auras-tu besoin de cet argent ? Si ton placement perdait 30 %, pourrais-tu attendre sans devoir vendre ?**\n\n**1 · Fais le point sur ton budget.** Mets de côté de quoi faire face aux imprévus. Repère ensuite la somme que tu peux laisser investie plusieurs années.\n\n**2 · Suis le parcours gratuit.** Après avoir validé le règlement, ouvre <#'+forum['id']+'> et commence par le mini-guide. Les chapitres 1 et 2 t’aident à définir ton profil et ton budget. Les chapitres 4 à 6 expliquent comment choisir une enveloppe, comparer les courtiers et passer un premier ordre.\n\n**3 · Choisis ton courtier.** Pour mon compte-titres, j’utilise personnellement Trade Republic. Compare les frais, les produits disponibles et les conditions avec ce qui compte pour toi. [Découvrir Trade Republic sur son site officiel](https://traderepublic.com/fr-fr) · Lien sans parrainage.\n\nInvestir comporte un risque de perte en capital. Une question sur une étape ? Mentionne-moi dans <#1569800097565249628>, même si tu n’as encore jamais investi.\n\nAlexis'
+          past=api('GET',p,params={'limit':100})
+          m=next((x for x in past if x['content']==msg),None)
+          if not m: m=api('POST',p,json={'content':msg,'flags':4,'nonce':'cap-premiers-pas-202612','enforce_nonce':True,'allowed_mentions':{'parse':[]}})
+          pinpath=p+'/pins'
+          mid=m['id']
+          print('https://discord.com/channels/'+g+'/'+c+'/'+mid,flush=True)
+          def pins():
+           return [x['message']['id'] for x in api('GET',pinpath,params={'limit':50})['items']]
+          if mid not in pins(): api('PUT',pinpath+'/'+mid)
+          assert mid in pins()
+          for old in pins():
+           if old!=mid: api('DELETE',pinpath+'/'+old)
+          assert pins()==[mid] and api('GET',p+'/'+mid)['content']==msg
+          print('UNIQUE_PIN_VERIFIED')
