@@ -4,6 +4,8 @@ import os
 import re
 import time
 import unicodedata
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -22,6 +24,15 @@ RULES = RULES.replace("La validation est traitée périodiquement.", "Le bot vé
 OLD_RULES = RULES
 RULES = RULES[:RULES.index("Pour ouvrir l’espace gratuit")] + "Pour ouvrir Échanges, ajoute la réaction ✅ à ce règlement ou réponds en mentionnant le bot avec **oui je confirme** ou **j’ai lu et j’accepte**. La vérification a lieu environ toutes les 15 minutes."
 READ_ONLY_RULES = RULES[:RULES.index("Pour ouvrir Échanges")] + "Pour ouvrir Échanges, clique sur **J’ai lu et j’accepte** si le bouton est affiché. Sinon, ajoute la réaction ✅ sous ce règlement. Le bot traite aussi les réactions lors de ses vérifications automatiques."
+DISCOVERY_GUILD = "1569800096953139321"
+DISCOVERY_END = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Paris"))
+
+
+def discovery_active(guild_id, now=None):
+    """Stop granting new discovery access at the agreed launch boundary."""
+    return str(guild_id) == DISCOVERY_GUILD and (now or datetime.now(DISCOVERY_END.tzinfo)) < DISCOVERY_END
+
+
 ACCEPTED = {"jeconfirme", "ouijeconfirme", "jailuetjaccepte"}
 FREE = {"actualitesmarches", "echanges", "suggestions", "debuterenbourse", "annonces"}
 PREMIUM = {"analysesentreprises", "presseetactu", "mesachats", "discussion", "psychologiedelinvestisseur", "vossucces", "vosflops", "watchlist"}
@@ -191,6 +202,9 @@ def run():
         after = users[-1]["id"]
     print(f"Réactions humaines au règlement={len(confirmed)}")
     granted = 0
+    member_roles = [free]
+    if discovery_active(GUILD):
+        member_roles.append(role("Abonné", roles, False))
     unreadable = 0
     for msg in recent(path):
         if int(msg["id"]) <= int(marker["id"]):
@@ -209,12 +223,14 @@ def run():
             if str(exc) == "Discord HTTP 404":
                 continue
             raise
-        if free not in member["roles"]:
-            api("PUT", BASE + "/members/" + uid + "/roles/" + free)
+        missing = [ident for ident in member_roles if ident not in member["roles"]]
+        for ident in missing:
+            api("PUT", BASE + "/members/" + uid + "/roles/" + ident)
+        if missing:
             refreshed = api("GET", BASE + "/members/" + uid)
-            if free not in refreshed["roles"]:
-                raise RuntimeError("Attribution non confirmée")
-            granted += 1
+            if not set(member_roles).issubset(refreshed["roles"]):
+                raise RuntimeError("Attribution des rôles non confirmée")
+            granted += len(missing)
     print(f"Confirmations reconnues={len(confirmed)} nouveaux rôles vérifiés={granted} messages sans texte={unreadable}")
 
 if __name__ == "__main__":

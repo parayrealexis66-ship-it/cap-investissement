@@ -5,7 +5,7 @@ import os
 
 import discord
 
-from member_access import ACCEPTED, READ_ONLY_RULES, RULES, key
+from member_access import ACCEPTED, READ_ONLY_RULES, RULES, discovery_active, key
 
 GUILD_ID = int(os.environ["GUILD"])
 log = logging.getLogger(__name__)
@@ -27,21 +27,20 @@ class Confirmation(discord.ui.View):
     async def accept(self, interaction, button):
         await interaction.response.defer(ephemeral=True, thinking=True)
         guild = interaction.guild
-        if not guild or guild.id != GUILD_ID or interaction.channel_id != client.welcome_id:
+        if not guild or guild.id != GUILD_ID or interaction.channel_id != interaction.client.welcome_id:
             await interaction.followup.send("Utilise le bouton dans Commencer ici.", ephemeral=True)
             return
-        if interaction.message.id != client.rules_id:
+        if interaction.message.id != interaction.client.rules_id:
             await interaction.followup.send("Utilise le bouton du règlement actuel.", ephemeral=True)
             return
         try:
-            role = unique_named(await guild.fetch_roles(), "Membre confirmé")
-            if role.managed or role.permissions.value:
-                raise RuntimeError("Rôle incompatible")
-            await interaction.user.add_roles(role, reason="Règlement accepté dans Commencer ici")
+            discovery = await interaction.client.confirm_member(interaction.user)
         except (discord.HTTPException, RuntimeError):
             await interaction.followup.send("Validation indisponible. Ajoute la réaction ✅ sous le règlement.", ephemeral=True)
             return
-        await interaction.followup.send("Bienvenue ! Ton espace gratuit est ouvert. Tu peux rejoindre Échanges.", ephemeral=True)
+        text = ("Bienvenue ! Ton accès découverte, y compris les espaces abonnés, est ouvert."
+                if discovery else "Bienvenue ! Ton espace gratuit est ouvert.")
+        await interaction.followup.send(text + " Tu peux rejoindre Échanges.", ephemeral=True)
 
 
 class Client(discord.Client):
@@ -49,11 +48,15 @@ class Client(discord.Client):
     rules_id = None
 
     async def confirm_member(self, member):
-        role = unique_named(member.guild.roles, "Membre confirmé")
-        if role.managed or role.permissions.value:
+        discovery = discovery_active(member.guild.id)
+        roles = await member.guild.fetch_roles()
+        names = ("Membre confirmé", "Abonné") if discovery else ("Membre confirmé",)
+        required = [unique_named(roles, name) for name in names]
+        if any(role.managed or role.permissions.value for role in required):
             raise RuntimeError("Rôle incompatible")
-        if role not in member.roles:
-            await member.add_roles(role, reason="Règlement accepté dans Commencer ici")
+        if missing := [role for role in required if role not in member.roles]:
+            await member.add_roles(*missing, reason="Règlement accepté dans Commencer ici")
+        return discovery
 
     async def on_raw_reaction_add(self, event):
         if (event.guild_id == GUILD_ID and event.message_id == self.rules_id
