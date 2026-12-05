@@ -203,7 +203,9 @@ def run():
     print(f"Réactions humaines au règlement={len(confirmed)}")
     granted = 0
     member_roles = [free]
-    if discovery_active(GUILD):
+    verified = 0
+    discovery = discovery_active(GUILD)
+    if discovery:
         member_roles.append(role("Abonné", roles, False))
     unreadable = 0
     for msg in recent(path):
@@ -223,15 +225,18 @@ def run():
             if str(exc) == "Discord HTTP 404":
                 continue
             raise
+        required = set(member_roles)
         missing = [ident for ident in member_roles if ident not in member["roles"]]
         for ident in missing:
             api("PUT", BASE + "/members/" + uid + "/roles/" + ident)
         if missing:
-            refreshed = api("GET", BASE + "/members/" + uid)
-            if not set(member_roles).issubset(refreshed["roles"]):
-                raise RuntimeError("Attribution des rôles non confirmée")
+            member = api("GET", BASE + "/members/" + uid)
             granted += len(missing)
+        if not required.issubset(member["roles"]):
+            raise RuntimeError("Attribution des rôles non confirmée")
+        verified += 1
     print(f"Confirmations reconnues={len(confirmed)} nouveaux rôles vérifiés={granted} messages sans texte={unreadable}")
+    print(f"Accès découverte actif={discovery} ; membres présents avec tous les rôles requis={verified}")
 
 if __name__ == "__main__":
     run()
