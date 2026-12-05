@@ -4,7 +4,7 @@ on:
   push:
     paths: ['.github/workflows/discord-member-access.yml', 'server/member_access.py']
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    - cron: '2-57/5 * * * *'
 permissions:
   contents: read
   statuses: write
