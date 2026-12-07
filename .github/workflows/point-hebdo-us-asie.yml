@@ -1,0 +1,75 @@
+name: Point hebdo États-Unis et Asie
+on:
+  push:
+    branches: [main]
+    paths: ['editions/us-asie/*.json']
+permissions:
+  contents: read
+concurrency: point-hebdo-us-asie
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Contrôler le salon, publier et relire
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import json, os, re
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from setup import API, match, normalized
+
+          paris = ZoneInfo("Europe/Paris")
+          today = datetime.now(paris).date()
+          if today.weekday() != 0:
+              raise SystemExit("Édition réservée au lundi.")
+          edition = json.loads(Path(f"editions/us-asie/{today}.json").read_text())
+          guild = "1569800096953139321"
+          api = API(os.environ["DISCORD_BOT_TOKEN"])
+          bot = api.call("GET", "/users/@me")
+          assert bot.get("bot")
+          channel = match(api.call("GET", f"/guilds/{guild}/channels"), {"name":"Actualité des marchés", "type":0, "aliases":["actualités marchés","actualité marché","actualités des marchés","actualité marchés"]})
+          if not channel:
+              raise RuntimeError("Salon introuvable")
+          cid = channel["id"]
+          base = f"/channels/{cid}/messages"
+          def reread(mid):
+              return api.call("GET", f"{base}/{mid}")
+          def link(mid):
+              return f"https://discord.com/channels/{guild}/{cid}/{mid}"
+          sections = edition["parts"]
+          messages = [f"**{edition['title']} · {today:%d/%m/%Y} ({i}/{len(sections)})**\n\n{s}" for i, s in enumerate(sections, 1)]
+          assert all(len(s) <= 2000 for s in messages)
+          found = {}
+          before = ""
+          while True:
+              page = api.call("GET", base + "?limit=100" + before)
+              for item in page:
+                  if datetime.fromisoformat(item["timestamp"]).astimezone(paris).date() != today:
+                      continue
+                  content = item.get("content", "")
+                  if content in messages and item["author"]["id"] == bot["id"]:
+                      found[messages.index(content)] = item["id"]
+                      continue
+                  headers = [content[:240]] + [e.get("title","") + " " + e.get("description","")[:160] for e in item.get("embeds",[])]
+                  if any(("hebdo" in (h:=normalized(v)) or "pointsemaine" in h) and ("asie" in h or "asia" in h) and ("etatsunis" in h or "us" in h or "americ" in h) for v in headers):
+                      print("Édition existante relue", link(reread(item["id"])["id"]))
+                      raise SystemExit(0)
+              if len(page) < 100 or datetime.fromisoformat(page[-1]["timestamp"]).astimezone(paris).date() < today:
+                  break
+              before = "&before=" + page[-1]["id"]
+          for i, content in enumerate(messages):
+              if i not in found:
+                  print(f"Envoi partie {i+1} dans le salon {cid}", flush=True)
+                  found[i] = api.call("POST", base, {"content":content,"flags":4,"allowed_mentions":{"parse":[]},"enforce_nonce":True,"nonce":f"cap-us-{today}-{i}"})["id"]
+              read = reread(found[i])
+              if read["content"] != content or read["author"]["id"] != bot["id"] or read.get("mention_everyone"):
+                  raise RuntimeError("Relecture Discord non conforme")
+          print("Publication relue", link(found[0]))
+          PY
