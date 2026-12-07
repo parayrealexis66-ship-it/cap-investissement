@@ -1,0 +1,71 @@
+name: Relais CAP du 7 décembre
+on:
+  push:
+    branches: [relais-fr-europe-20261207]
+    paths: ['.github/workflows/relais-cap-20261207.yml']
+permissions:
+  contents: read
+concurrency: point-hebdo-france-europe
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          from urllib.request import Request, build_opener
+          from urllib.error import HTTPError, URLError
+          from setup import API, NoRedirect, match, normalized
+
+          guild = "1569800096953139321"
+          brief = json.loads(Path("editions/france-europe/2026-12-07.json").read_text())
+          api = API(os.environ["BOT"])
+          channel = match(api.call("GET", f"/guilds/{guild}/channels"), {"type": 0, "name": "Actualité des marchés", "aliases": ["actualités marchés", "actualité marché", "actualités des marchés", "actualité marchés"]})
+          if not channel:
+              raise SystemExit("Salon introuvable")
+          cid = channel["id"]
+          base = f"/channels/{cid}/messages"
+          def verify(mid):
+              read = api.call("GET", base + "/" + mid)
+              link = f"https://discord.com/channels/{guild}/{cid}/{mid}"
+              if not any(all(e.get(k) == brief[k] for k in ("title", "description")) for e in read.get("embeds", [])):
+                  raise SystemExit("Édition existante à contrôler : " + link)
+              print("Édition intégrale relue " + link)
+          before = ""
+          while True:
+              page = api.call("GET", base + "?limit=100" + before)
+              for m in page:
+                  body = normalized(m.get("content", "") + json.dumps(m.get("embeds", []), ensure_ascii=False))
+                  if "hebdo" in body and "europe" in body and ("7decembre2026" in body or "20261207" in body or m["timestamp"][:10] == "2026-12-07"):
+                      verify(m["id"])
+                      raise SystemExit(0)
+              if len(page) < 100 or page[-1]["timestamp"][:10] < "2026-12-06":
+                  break
+              before = "&before=" + page[-1]["id"]
+          print("Historique vérifié, aucune édition correspondante.")
+          hook = os.environ["HOOK"].strip()
+          if not re.fullmatch(r"https://(?:discord(?:app)?\.com)/api/(?:v\d+/)?webhooks/\d+/[\w-]+", hook):
+              raise SystemExit("Webhook CAP absent ou format incompatible.")
+          def webhook(suffix="", payload=None):
+              req = Request(hook + suffix, data=json.dumps(payload).encode() if payload else None, headers={"Content-Type":"application/json","User-Agent":"CAP-Investissement/1.0"})
+              try:
+                  with build_opener(NoRedirect()).open(req, timeout=20) as res:
+                      return json.load(res)
+              except HTTPError as exc:
+                  raise SystemExit(f"Webhook Discord HTTP {exc.code}") from None
+              except (OSError, URLError):
+                  raise SystemExit("Connexion webhook interrompue") from None
+          info = webhook()
+          if info.get("channel_id") != cid or info.get("guild_id") != guild:
+              raise SystemExit("Webhook CAP rattaché à un autre salon ou serveur.")
+          posted = webhook("?wait=true", {"embeds":[brief],"allowed_mentions":{"parse":[]}})
+          verify(posted["id"])
+          PY
