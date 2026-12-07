@@ -1,0 +1,78 @@
+name: Relais CAP États-Unis et Asie du 7 décembre
+on:
+  push:
+    branches: [relais-us-asie-20261207]
+    paths: ['.github/workflows/relais-us-asie-20261207.yml']
+permissions:
+  contents: read
+concurrency: point-hebdo-us-asie
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          from urllib.request import Request, build_opener
+          from urllib.error import HTTPError, URLError
+          from setup import API, NoRedirect, match, normalized
+
+          guild = "1569800096953139321"
+          brief = json.loads(Path("editions/us-asie/2026-12-07.json").read_text())
+          api = API(os.environ["BOT"])
+          channel = match(api.call("GET", f"/guilds/{guild}/channels"), {"type": 0, "name": "Actualité des marchés", "aliases": ["actualités marchés", "actualité marché", "actualités des marchés", "actualité marchés"]})
+          if not channel or channel["id"] != "1569800216956371124":
+              raise SystemExit("Salon introuvable")
+          cid = channel["id"]
+          base = f"/channels/{cid}/messages"
+          parts = brief["parts"]
+          messages = [f"**{brief['title']} · 07/12/2026 ({i}/2)**\n\n{part}" for i, part in enumerate(parts, 1)]
+          assert len(parts) == 2 and all(len(m) <= 2000 for m in messages)
+          def payload_text(item):
+              return "\n".join([item.get("content","")] + [e.get("title","") + "\n" + e.get("description","") for e in item.get("embeds",[])])
+          found = {}
+          before = ""
+          while True:
+              page = api.call("GET", base + "?limit=100" + before)
+              for item in page:
+                  body = payload_text(item)
+                  matches = [i for i, part in enumerate(parts) if part in body]
+                  for i in matches:
+                      found[i] = item["id"]
+                  if not matches and normalized(brief["title"]) in normalized(body) and ("07/12/2026" in body or item["timestamp"][:10] == "2026-12-07"):
+                      raise SystemExit("Édition ressemblante à vérifier : " + item["id"])
+              if len(page) < 100 or page[-1]["timestamp"][:10] < "2026-12-06":
+                  break
+              before = "&before=" + page[-1]["id"]
+          print("Historique contrôlé, parties présentes :", [i+1 for i in found])
+          hook = os.environ["HOOK"].strip()
+          if not re.fullmatch(r"https://(?:discord(?:app)?\.com)/api/(?:v\d+/)?webhooks/\d+/[\w-]+", hook):
+              raise SystemExit("Webhook CAP absent ou format incompatible.")
+          def webhook(suffix="", payload=None):
+              req = Request(hook + suffix, data=json.dumps(payload).encode() if payload else None, headers={"Content-Type":"application/json","User-Agent":"CAP-Investissement/1.0"})
+              try:
+                  with build_opener(NoRedirect()).open(req, timeout=20) as res:
+                      return json.load(res)
+              except HTTPError as exc:
+                  raise SystemExit(f"Webhook Discord HTTP {exc.code}") from None
+              except (OSError, URLError):
+                  raise SystemExit("Connexion webhook interrompue") from None
+          info = webhook()
+          if info.get("channel_id") != cid or info.get("guild_id") != guild:
+              raise SystemExit("Webhook CAP rattaché à un autre salon ou serveur.")
+          for i, content in enumerate(messages):
+              if i not in found:
+                  found[i] = webhook("?wait=true", {"content":content,"flags":4,"allowed_mentions":{"parse":[]}})["id"]
+              read = api.call("GET", base + "/" + found[i])
+              if parts[i] not in payload_text(read) or read.get("mention_everyone") or read.get("mention_roles"):
+                  raise SystemExit("Relecture non conforme : " + found[i])
+              print(f"Partie {i+1} relue https://discord.com/channels/{guild}/{cid}/{found[i]}", flush=True)
+          PY
