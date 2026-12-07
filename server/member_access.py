@@ -269,6 +269,79 @@ def run():
         verified += 1
     print(f"Confirmations reconnues={len(confirmed)} nouveaux rôles vérifiés={granted} messages sans texte={unreadable}")
     print(f"Accès découverte actif={discovery} ; membres présents avec tous les rôles requis={verified}")
+    if not setup:
+        clean_approved_welcome_history(welcome, path, marker, bot, roles)
+
+
+def clean_approved_welcome_history(welcome, path, marker, bot, roles, now=None):
+    """One bounded cleanup; preserve the active rules and every later message."""
+    paris = ZoneInfo("Europe/Paris")
+    deadline = datetime(2026, 12, 8, 18, 0, tzinfo=paris)
+    cutoff = datetime(2026, 12, 7, 17, 12, 7, 868000, tzinfo=paris)
+    if GUILD != DISCOVERY_GUILD or (now or datetime.now(paris)) >= deadline:
+        return
+    if key(welcome.get("name", "")) != "commencerici" or welcome.get("type") != 0:
+        raise RuntimeError("Nettoyage annulé : salon inattendu")
+    current = api("GET", path + "/" + marker["id"])
+    if (current["id"] != marker["id"] or current["author"]["id"] != bot
+            or current["content"] != READ_ONLY_RULES
+            or not any(r["emoji"]["name"] == "✅" for r in current.get("reactions", []))):
+        print("Nettoyage suspendu : règlement actif ou réaction non confirmé")
+        return
+
+    cutoff_id = (int(cutoff.timestamp() * 1000) - 1420070400000) << 22
+    def candidates():
+        return [m for m in recent(path) if m["id"] != current["id"] and int(m["id"]) < cutoff_id]
+
+    old = candidates()
+    if any(m.get("thread") or m.get("flags", 0) & 32 for m in old):
+        print("Nettoyage suspendu : un ancien message est lié à un fil")
+        return
+    if old:
+        # Validate permissions before any removal, avoiding a partial cleanup from a missing role.
+        if (api("GET", path + "/" + marker["id"])["content"] != READ_ONLY_RULES):
+            raise RuntimeError("Nettoyage annulé : règlement modifié")
+        if any(m["author"]["id"] != bot for m in old):
+            member = api("GET", BASE + "/members/" + bot)
+            perms = 0
+            for role_row in roles:
+                if role_row["id"] == GUILD or role_row["id"] in member["roles"]:
+                    perms |= int(role_row["permissions"])
+            if not perms & 8:
+                overwrites = welcome.get("permission_overwrites", [])
+                for row in overwrites:
+                    if row["type"] == 0 and row["id"] == GUILD:
+                        perms = (perms & ~int(row["deny"])) | int(row["allow"])
+                allows, denies = 0, 0
+                for row in overwrites:
+                    if row["type"] == 0 and row["id"] in member["roles"]:
+                        allows |= int(row["allow"])
+                        denies |= int(row["deny"])
+                perms = (perms & ~denies) | allows
+                for row in overwrites:
+                    if row["type"] == 1 and row["id"] == bot:
+                        perms = (perms & ~int(row["deny"])) | int(row["allow"])
+                if not perms & (1 << 13):
+                    print("Nettoyage suspendu : le bot ne peut pas gérer les messages de ce salon")
+                    return
+    removed = 0
+    for m in old:
+        try:
+            api("DELETE", path + "/" + m["id"])
+        except RuntimeError as exc:
+            if str(exc) != "Discord HTTP 404":
+                print(f"Nettoyage interrompu après {removed} suppression(s) : {exc}")
+                return
+        else:
+            removed += 1
+    remaining = candidates()
+    retained = api("GET", path + "/" + current["id"])
+    verified = retained["content"] == READ_ONLY_RULES and any(
+        r["emoji"]["name"] == "✅" for r in retained.get("reactions", []))
+    visible = sum(1 for _ in recent(path))
+    print(f"Accueil CAP : supprimés={removed}, anciens restants={len(remaining)}, "
+          f"messages visibles={visible}, règlement et réaction conservés={verified}")
+
 
 if __name__ == "__main__":
     run()
