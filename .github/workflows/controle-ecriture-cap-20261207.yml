@@ -1,0 +1,106 @@
+name: Vérification des écritures CAP
+on:
+  push:
+    branches: [controle-ecriture-cap-20261207]
+    paths: ['.github/workflows/controle-ecriture-cap-20261207.yml']
+permissions:
+  contents: read
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          CAP: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import os, functools, operator
+          from setup import API, normalized
+          api=API(os.environ["CAP"]).call
+          g="1569800096953139321"
+          base="/guilds/"+g
+          link="https://discord.com/channels/"+g+"/"
+          guild=api("GET",base)
+          owner=guild["owner_id"]
+          bot=api("GET","/users/@me")["id"]
+          roles={r["id"]:r for r in api("GET",base+"/roles")}
+          def role(name):
+              rid,=[i for i,r in roles.items() if normalized(r["name"])==name]
+              return rid
+          paid,free=role("abonne"),role("membreconfirme")
+          channels=api("GET",base+"/channels")
+          def channel(name):
+              c,=[c for c in channels if normalized(c["name"])==name and c["type"] in (0,5,15)]
+              return c
+          ann,watch=channel("annonces"),channel("watchlist")
+          view,send,hist=1024,2048,65536
+          threads=(1<<35)|(1<<36)|(1<<38)
+          def effective(c,rs,uid=None):
+              p=functools.reduce(operator.or_,[int(roles[r]["permissions"]) for r in [g,*rs]],0)
+              if p&8 or uid==owner:return (1<<53)-1
+              rows=c["permission_overwrites"]
+              for ids in ([g],rs,[uid]):
+                  a=d=0
+                  for row in rows:
+                      if row["id"] in ids:
+                          a|=int(row["allow"]);d|=int(row["deny"])
+                  p=p&~d|a
+              return p
+          members=[]
+          after="0"
+          while True:
+              batch=api("GET",base+"/members?limit=1000&after="+after)
+              members.extend(batch)
+              if len(batch)<1000:break
+              after=batch[-1]["user"]["id"]
+          botroles=next(m["roles"] for m in members if m["user"]["id"]==bot)
+          for m in members:
+              uid=m["user"]["id"]
+              if uid not in (owner,bot) and any(int(roles[r]["permissions"])&8 for r in [g,*m["roles"]]):
+                  print("ADMIN",m["user"]["username"])
+          def rows(c):
+              return {r["id"]:dict(r) for r in c["permission_overwrites"]}
+          def setbits(rr,i,t,allow=0,deny=0,clear=0):
+              row=rr.setdefault(i,{"id":i,"type":t,"allow":"0","deny":"0"})
+              row["allow"]=str((int(row["allow"]) & ~(deny|clear))|allow)
+              row["deny"]=str((int(row["deny"]) & ~allow)|deny)
+          for target in (ann,watch):
+              path="/channels/"+target["id"]
+              c=api("GET",path)
+              rr=rows(c)
+              if target==ann:
+                  mask=send|threads
+                  before=effective(c,botroles,bot)
+                  for i,row in list(rr.items()):
+                      if i not in (g,owner,bot):
+                          setbits(rr,i,row["type"],clear=mask)
+                  setbits(rr,g,0,deny=mask)
+                  if before&mask:
+                      setbits(rr,bot,1,allow=before&mask)
+              else:
+                  setbits(rr,paid,0,allow=send)
+              changed=rr!=rows(c)
+              if changed:
+                  try:api("PATCH",path,{"permission_overwrites":list(rr.values())})
+                  except Exception as e: print("ERROR",target["name"],str(e))
+              reread=api("GET",path)
+              print("TARGET",target["name"],link+c["id"],"change needed",changed,"verified",rows(reread)==rr,"bot send",bool(effective(reread,botroles,bot)&send),"member send",bool(effective(reread,[free,paid])&send))
+              if target==ann:
+                  for m in members:
+                      uid=m["user"]["id"];p=effective(reread,m["roles"],uid)
+                      if uid not in (bot,owner) and not p&8 and p&view and p&mask:print("EXCEPTION",m["user"]["username"])
+              else:
+                  for m in members:
+                      if paid in m["roles"] and not effective(reread,m["roles"],m["user"]["id"])&send:print("WATCH EXCEPTION",m["user"]["username"])
+          for c in api("GET",base+"/channels"):
+              if c["type"]==4:continue
+              p=effective(c,[free,paid])
+              print("ACCESS",c["name"],"new",bool(effective(c,[])&view),"member",bool(p&view),"history",bool(p&hist and p&view))
+              if c["id"]==ann["id"] or normalized(c["name"])=="commencerici":
+                  msgs=api("GET","/channels/"+c["id"]+"/messages?limit=100")
+                  for m in msgs:
+                      if "Le guide des nouveaux" in m.get("content","") or (normalized(c["name"])=="commencerici" and any(r["emoji"]["name"]=="✅" for r in m.get("reactions",[]))):
+                          print("MESSAGE",c["name"],link+c["id"]+"/"+m["id"],"page size",len(msgs))
+          PY
