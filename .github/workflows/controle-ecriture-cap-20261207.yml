@@ -49,13 +49,9 @@ jobs:
                   p=p&~d|a
               return p
           members=[]
-          after="0"
-          while True:
-              batch=api("GET",base+"/members?limit=1000&after="+after)
-              members.extend(batch)
-              if len(batch)<1000:break
-              after=batch[-1]["user"]["id"]
-          botroles=next(m["roles"] for m in members if m["user"]["id"]==bot)
+          botroles=api("GET",base+"/members/"+bot)["roles"]
+          for rid,r in roles.items():
+              if int(r["permissions"]) & 8: print("ADMINROLE",r["name"],"bot role",rid in botroles)
           for m in members:
               uid=m["user"]["id"]
               if uid not in (owner,bot) and any(int(roles[r]["permissions"])&8 for r in [g,*m["roles"]]):
