@@ -24,6 +24,15 @@ RULES = RULES.replace("La validation est traitée périodiquement.", "Le bot vé
 OLD_RULES = RULES
 RULES = RULES[:RULES.index("Pour ouvrir l’espace gratuit")] + "Pour ouvrir Échanges, ajoute la réaction ✅ à ce règlement ou réponds en mentionnant le bot avec **oui je confirme** ou **j’ai lu et j’accepte**. La vérification a lieu environ toutes les 15 minutes."
 READ_ONLY_RULES = RULES[:RULES.index("Pour ouvrir Échanges")] + "Pour ouvrir Échanges, clique sur **J’ai lu et j’accepte** si le bouton est affiché. Sinon, ajoute la réaction ✅ sous ce règlement. Le bot traite aussi les réactions lors de ses vérifications automatiques."
+LEGACY_READ_ONLY_RULES = READ_ONLY_RULES
+READ_ONLY_RULES = (
+    "**Bienvenue sur CAP Investissement 👋**\n"
+    "**Pour débloquer les salons, appuie sur la réaction ✅ sous CE message.**\n"
+    "Tu n’as rien à écrire. Une fois la validation traitée, tu verras Échanges "
+    "et pourras lire les anciens messages des salons auxquels tu as accès. "
+    "Pendant l’accès découverte, les salons abonnés s’ouvrent aussi, gratuitement.\n\n"
+    + LEGACY_READ_ONLY_RULES.split("\n", 1)[1].split("\nPour ouvrir Échanges", 1)[0]
+)
 DISCOVERY_GUILD = "1569800096953139321"
 DISCOVERY_END = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Paris"))
 
@@ -92,8 +101,36 @@ def run():
     path = "/channels/" + welcome["id"] + "/messages"
     bot = api("GET", "/users/@me")["id"]
     free = role("Membre confirmé", roles, setup)
-    marker = next((m for m in recent(path) if m["author"]["id"] == bot and m["content"] in (READ_ONLY_RULES, RULES, OLD_RULES, PREVIOUS_RULES)), None)
-    read_only = marker is not None and marker["content"] == READ_ONLY_RULES
+    known_rules = (READ_ONLY_RULES, LEGACY_READ_ONLY_RULES, RULES, OLD_RULES, PREVIOUS_RULES)
+    marker = next((m for m in recent(path) if m["author"]["id"] == bot and m["content"] in known_rules), None)
+    if not setup and GUILD == DISCOVERY_GUILD and marker and marker["content"] != READ_ONLY_RULES:
+        # Keep the existing message ID and reactions. Do not send a new welcome or alter channel access.
+        marker_path = path + "/" + marker["id"]
+        try:
+            api("PATCH", marker_path, {"content": READ_ONLY_RULES, "allowed_mentions": {"parse": []}})
+        except RuntimeError as exc:
+            if str(exc) != "Discord HTTP 403":
+                raise
+            print("Texte d’accueil non modifié : Discord HTTP 403 ; confirmations conservées")
+        else:
+            marker = api("GET", marker_path)
+            if marker["content"] != READ_ONLY_RULES:
+                raise RuntimeError("Texte d’accueil modifié mais non confirmé")
+            print("Texte d’accueil mis à jour et relu sur le message existant")
+            if not any(r["emoji"]["name"] == "✅" for r in marker.get("reactions", [])):
+                try:
+                    api("PUT", marker_path + "/reactions/%E2%9C%85/@me")
+                except RuntimeError as exc:
+                    print("Impossible d’ajouter la réaction au règlement : " + str(exc))
+            if not marker.get("pinned", False):
+                try:
+                    api("PUT", path + "/pins/" + marker["id"])
+                except RuntimeError as exc:
+                    print("Épinglage non effectué : " + str(exc))
+            marker = api("GET", marker_path)
+            has_reaction = any(r["emoji"]["name"] == "✅" for r in marker.get("reactions", []))
+            print(f"Règlement épinglé={marker.get('pinned', False)} ; réaction ✅ visible={has_reaction}")
+    read_only = marker is not None and marker["content"] in (READ_ONLY_RULES, LEGACY_READ_ONLY_RULES)
     if setup:
         paid = role("Abonné", roles, True)
         base_view = bool(int(single([r for r in roles if r["id"] == GUILD])["permissions"]) & VIEW)
