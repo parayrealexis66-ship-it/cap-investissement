@@ -1,0 +1,71 @@
+name: Dollar fort et PEA
+on:
+  push:
+    branches: [publication-dollar-pea-20261207]
+    paths: ['.github/workflows/publication-dollar-pea.yml']
+permissions:
+  contents: read
+concurrency: point-hebdo-france-europe
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          BOT: ${{ secrets.DISCORD_BOT_TOKEN }}
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          from urllib.request import Request, build_opener
+          from urllib.error import HTTPError, URLError
+          from setup import API, NoRedirect, match, normalized
+
+          guild = "1569800096953139321"
+          brief = {"title": "Dollar fort : pourquoi deux PEA peuvent réagir en sens opposé", "description": "Vendredi 4 décembre, **1 € valait 1,0801 $** au cours de référence de la BCE. La parité, c’est **1 € = 1 $**. Pour un investisseur en euros, le point de départ compte : un dollar déjà fort au moment de l’achat ne procure aucun gain de change s’il reste ensuite au même niveau.\n\n**Une même facture, deux effets opposés**\nPrenons une facture de **110 000 $**. À 1 € = 1,10 $, elle vaut **100 000 €**. Si l’euro revient à parité avant le règlement, elle vaut **110 000 €**. L’exportateur français qui encaisse la facture reçoit **10 000 € de plus** pour la même vente. Si ses coûts restent en euros, sa marge augmente. Pour l’importateur français qui doit payer cette facture, ces **10 000 €** sont un surcoût.\n\n**Et pour une action comme Safran dans un PEA ?**\nIl faut regarder ce que l’entreprise encaisse en dollars, ce qu’elle dépense déjà dans cette devise et le taux qu’elle a fixé à l’avance. En octobre, Safran indiquait avoir entièrement couvert son exposition nette estimée pour 2026, avec un cours cible de **1 € = 1,12 $**. Un mouvement du dollar aujourd’hui ne se traduit donc pas mécaniquement demain dans sa marge ni dans son cours de Bourse.\n\n**Et pour un ETF S&P 500 éligible au PEA ?**\nImaginons **1 000 €** placés sur un ETF sans couverture de change, à **1 € = 1,10 $**. L’exposition initiale vaut **1 100 $**. Si l’indice américain reste stable et que l’euro revient à parité, ces 1 100 $ valent **1 100 €**, soit **+10 % en euros** avant frais. Si l’indice baisse de 10 % sur la même période, il reste **990 $**, soit **990 €** à parité : le change amortit la baisse, mais la position perd encore **1 %**.\n\nL’exposition au dollar dépend donc de **ce que l’on détient dans le PEA**. Pour une action, regardez la devise des ventes, des coûts et les couvertures. Pour un ETF, vérifiez si la part est **couverte en euros** (« EUR Hedged »). Une cotation en euros, à elle seule, ne protège pas du change. Si l’euro remonte, le mécanisme joue en sens inverse.\n\n[BCE · cours du 4 décembre](https://www.ecb.europa.eu/stats/exchange/eurofxref/shared/pdf/2026/12/20261204.pdf) · [Safran · couvertures de change](https://www.safran-group.com/fr/espace-presse/safran-publie-son-chiffre-affaires-du-3e-trimestre-2026-2026-10-23) · [AMF · comprendre les ETF](https://www.amf-france.org/fr/espace-epargnants/comprendre-les-produits-financiers/placements-collectifs/trackers-etf)", "color": 1059877}
+          api = API(os.environ["BOT"])
+          channel = match(api.call("GET", f"/guilds/{guild}/channels"), {"type": 0, "name": "Actualité des marchés", "aliases": ["actualités marchés", "actualité marché", "actualités des marchés", "actualité marchés"]})
+          if not channel:
+              raise SystemExit("Salon introuvable")
+          cid = channel["id"]
+          base = f"/channels/{cid}/messages"
+          def verify(mid):
+              read = api.call("GET", base + "/" + mid)
+              link = f"https://discord.com/channels/{guild}/{cid}/{mid}"
+              if not any(all(e.get(k) == brief[k] for k in ("title", "description")) for e in read.get("embeds", [])):
+                  raise SystemExit("Édition existante à contrôler : " + link)
+              print("Édition intégrale relue " + link)
+          before = ""
+          while True:
+              page = api.call("GET", base + "?limit=100" + before)
+              for m in page:
+                  body = normalized(m.get("content", "") + json.dumps(m.get("embeds", []), ensure_ascii=False))
+                  if any(e.get('title') == brief['title'] for e in m.get('embeds', [])):
+                      verify(m["id"])
+                      raise SystemExit(0)
+              if len(page) < 100 or page[-1]["timestamp"][:10] < "2026-12-06":
+                  break
+              before = "&before=" + page[-1]["id"]
+          print("Historique vérifié, aucune édition correspondante.")
+          hook = os.environ["HOOK"].strip()
+          if not re.fullmatch(r"https://(?:discord(?:app)?\.com)/api/(?:v\d+/)?webhooks/\d+/[\w-]+", hook):
+              raise SystemExit("Webhook CAP absent ou format incompatible.")
+          def webhook(suffix="", payload=None):
+              req = Request(hook + suffix, data=json.dumps(payload).encode() if payload else None, headers={"Content-Type":"application/json","User-Agent":"CAP-Investissement/1.0"})
+              try:
+                  with build_opener(NoRedirect()).open(req, timeout=20) as res:
+                      return json.load(res)
+              except HTTPError as exc:
+                  raise SystemExit(f"Webhook Discord HTTP {exc.code}") from None
+              except (OSError, URLError):
+                  raise SystemExit("Connexion webhook interrompue") from None
+          info = webhook()
+          if info.get("channel_id") != cid or info.get("guild_id") != guild:
+              raise SystemExit("Webhook CAP rattaché à un autre salon ou serveur.")
+          posted = webhook("?wait=true", {"embeds":[brief],"allowed_mentions":{"parse":[]}})
+          verify(posted["id"])
+          PY
