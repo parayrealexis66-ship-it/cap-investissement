@@ -1,0 +1,65 @@
+name: Point hebdo France et Europe
+on:
+  push:
+    branches: [main]
+    paths: ['editions/france-europe/*.json']
+permissions:
+  contents: read
+concurrency: point-hebdo-france-europe
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Vérifier le salon, publier et relire
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import json, os
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from setup import API, match, normalized
+
+          paris = ZoneInfo("Europe/Paris")
+          today = datetime.now(paris).date()
+          edition = Path(f"editions/france-europe/{today}.json")
+          if today.weekday() != 0 or not edition.exists():
+              raise SystemExit("Pas d’édition du lundi datée du jour.")
+          embed = json.loads(edition.read_text())
+          guild = "1569800096953139321"
+          api = API(os.environ["DISCORD_BOT_TOKEN"])
+          bot = api.call("GET", "/users/@me")
+          if not bot.get("bot"):
+              raise RuntimeError("Compte bot requis")
+          channels = api.call("GET", f"/guilds/{guild}/channels")
+          channel = match(channels, {"type": 0, "name": "Actualité des marchés", "aliases": ["actualités marchés", "actualité marché", "actualités des marchés", "actualité marchés"]})
+          if not channel:
+              raise RuntimeError("Salon Actualité des marchés introuvable")
+          cid = channel["id"]
+          base = f"/channels/{cid}/messages"
+          before = ""
+          while True:
+              page = api.call("GET", base + "?limit=100" + before)
+              for item in page:
+                  if datetime.fromisoformat(item["timestamp"]).astimezone(paris).date() < today:
+                      continue
+                  body = normalized(item.get("content", "") + json.dumps(item.get("embeds", []), ensure_ascii=False))
+                  if ("hebdo" in body or "pointsemaine" in body) and ("europe" in body or "france" in body):
+                      existing = api.call("GET", base + "/" + item["id"])
+                      print("Édition existante relue https://discord.com/channels/" + guild + "/" + cid + "/" + existing["id"])
+                      raise SystemExit(0)
+              if len(page) < 100 or datetime.fromisoformat(page[-1]["timestamp"]).astimezone(paris).date() < today:
+                  break
+              before = "&before=" + page[-1]["id"]
+          message = api.call("POST", base, {"embeds": [embed], "allowed_mentions": {"parse": []}, "enforce_nonce": True, "nonce": "cap-fr-eu-" + today.isoformat()})
+          read = api.call("GET", base + "/" + message["id"])
+          confirmed = read["embeds"][0]
+          if read["author"]["id"] != bot["id"] or any(confirmed.get(k) != embed[k] for k in ("title", "description")):
+              raise RuntimeError("Relecture Discord non conforme")
+          print("Publication relue https://discord.com/channels/" + guild + "/" + cid + "/" + read["id"])
+          PY
