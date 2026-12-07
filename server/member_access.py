@@ -122,11 +122,6 @@ def run():
                     api("PUT", marker_path + "/reactions/%E2%9C%85/@me")
                 except RuntimeError as exc:
                     print("Impossible d’ajouter la réaction au règlement : " + str(exc))
-            if not marker.get("pinned", False):
-                try:
-                    api("PUT", path + "/pins/" + marker["id"])
-                except RuntimeError as exc:
-                    print("Épinglage non effectué : " + str(exc))
             marker = api("GET", marker_path)
             has_reaction = any(r["emoji"]["name"] == "✅" for r in marker.get("reactions", []))
             print(f"Règlement épinglé={marker.get('pinned', False)} ; réaction ✅ visible={has_reaction}")
