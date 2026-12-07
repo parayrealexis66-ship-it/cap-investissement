@@ -271,6 +271,7 @@ def run():
     print(f"Accès découverte actif={discovery} ; membres présents avec tous les rôles requis={verified}")
     if not setup:
         clean_approved_welcome_history(welcome, path, marker, bot, roles)
+        publish_discovery_guide(channels, bot, free)
 
 
 def clean_approved_welcome_history(welcome, path, marker, bot, roles, now=None):
@@ -341,6 +342,53 @@ def clean_approved_welcome_history(welcome, path, marker, bot, roles, now=None):
     visible = sum(1 for _ in recent(path))
     print(f"Accueil CAP : supprimés={removed}, anciens restants={len(remaining)}, "
           f"messages visibles={visible}, règlement et réaction conservés={verified}")
+
+
+def publish_discovery_guide(channels, bot, free, now=None):
+    """Offer one orientation guide in the existing member-only announcements."""
+    paris = ZoneInfo("Europe/Paris")
+    if GUILD != DISCOVERY_GUILD or (now or datetime.now(paris)) >= datetime(2026, 12, 8, 18, tzinfo=paris):
+        return
+    def find_channel(*names):
+        matches = [c for c in channels if key(c["name"]) in names and c["type"] in (0, 5, 15)]
+        return matches[0] if len(matches) == 1 else None
+    annonces = find_channel("annonces")
+    academy = find_channel("debuterenbourse")
+    markets = next((c for c in channels if c["id"] == "1569800216956371124" and c["type"] in (0, 5)), None)
+    discussion = find_channel("echanges", "exchange", "general")
+    if not all((annonces, academy, markets, discussion)):
+        print("Guide CAP conservé en brouillon : salon d’orientation non identifié")
+        return
+    rows = {r["id"]: r for r in annonces["permission_overwrites"]}
+    member = rows.get(free, {})
+    if not (int(rows.get(GUILD, {}).get("deny", 0)) & VIEW
+            and int(member.get("allow", 0)) & (VIEW | HISTORY) == (VIEW | HISTORY)):
+        print("Guide CAP conservé en brouillon : accès après validation non confirmé")
+        return
+    dest = "/channels/" + annonces["id"] + "/messages"
+    title = "**🧭 Le guide des nouveaux · CAP Investissement**"
+    existing = next((msg for msg in recent(dest) if msg.get("content", "").startswith(title)), None)
+    if existing:
+        print("Guide CAP déjà présent ; aucun doublon")
+        return
+    body = (
+        title + "\nTu viens de valider le règlement ? Voici par où commencer :\n\n"
+        + f"📘 **Apprendre** · <#{academy['id']}> : ouvre la CAP Academy et commence par les bases, à ton rythme.\n"
+        + f"🌍 **Suivre les marchés** · <#{markets['id']}> : retrouve les points du lundi et les sources pour comprendre ce qui bouge.\n"
+        + f"💬 **Poser une question** · <#{discussion['id']}> : dis-nous ce que tu veux comprendre ou viens lire un échange.\n\n"
+        "Pas besoin de tout lire : choisis le premier sujet qui t’intéresse."
+    )
+    try:
+        posted = api("POST", dest, {"content": body, "allowed_mentions": {"parse": []}})
+    except RuntimeError as exc:
+        if str(exc) != "Discord HTTP 403":
+            raise
+        print("Guide CAP non publié : Discord HTTP 403 dans Annonces")
+        return
+    confirmed = api("GET", dest + "/" + posted["id"])
+    if confirmed.get("author", {}).get("id") != bot or confirmed.get("content") != body:
+        raise RuntimeError("Guide CAP : publication non confirmée")
+    print("Guide CAP publié dans Annonces et relu")
 
 
 if __name__ == "__main__":
