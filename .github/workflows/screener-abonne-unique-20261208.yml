@@ -1,0 +1,86 @@
+name: Configuration ponctuelle du screener
+on:
+  push:
+    branches: [screener-abonne-unique-20261208]
+    paths: ['.github/workflows/screener-abonne-unique-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  configurer:
+    if: github.run_number == 1 && github.run_attempt == 1 && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - env:
+          CAP: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import os, base64, subprocess
+          from pathlib import Path
+          from setup import API, normalized
+          api = API(os.environ["CAP"]).call
+          g = "1569800096953139321"
+          base = "/guilds/" + g
+          view, send, history = 1024, 2048, 65536
+          def check(ok, reason):
+              if not ok:
+                  raise SystemExit(reason)
+          def one(items, reason):
+              check(len(items) == 1, reason)
+              return items[0]
+          def confirm_roles():
+              roles = api("GET", base + "/roles")
+              check(not any(int(r["permissions"]) & 8 for r in roles), "Un rôle administrateur contournerait les restrictions")
+              return one([r for r in roles if normalized(r["name"]) == "abonne" and r["name"] == "Abonné"], "Rôle Abonné non unique")["id"]
+          def named(channels, name):
+              return [c for c in channels if normalized(c["name"]) == name]
+          def order(channels, parent):
+              text_types = (0, 5, 15, 16)
+              return [c["id"] for c in sorted(channels, key=lambda c:(c.get("position",0),int(c["id"]))) if c.get("parent_id")==parent and c["type"] in text_types]
+          def acl(c):
+              return sorted((o["id"],o["type"],int(o["allow"]),int(o["deny"])) for o in c["permission_overwrites"])
+          roles_id = confirm_roles()
+          channels = api("GET",base+"/channels")
+          watch = one(named(channels,"watchlist"),"Watchlist non unique")
+          parent = watch.get("parent_id")
+          check(any(c["id"]==parent and c["type"]==4 for c in channels),"Catégorie introuvable")
+          existing = named(channels,"screener")
+          check(len(existing)<=1,"Plusieurs salons screener")
+          rules = [{"id":g,"type":0,"allow":"0","deny":str(view)},{"id":roles_id,"type":0,"allow":str(view|send|history),"deny":"0"}]
+          wanted = acl({"permission_overwrites":rules})
+          if existing:
+              c = existing[0]
+              check(c["type"]==0 and c.get("parent_id")==parent,"Salon existant incompatible")
+              if acl(c)!=wanted:
+                  api("PATCH","/channels/"+c["id"],{"permission_overwrites":rules})
+          else:
+              c=api("POST",base+"/channels",{"name":"screener","type":0,"parent_id":parent,"permission_overwrites":rules,"position":watch["position"]+1})
+              print("Salon privé créé",flush=True)
+          cid=c["id"]
+          def verify():
+              fresh=api("GET",base+"/channels")
+              target=one(named(fresh,"screener"),"Screener introuvable ou multiple")
+              check(target["id"]==cid and target["parent_id"]==parent and acl(target)==wanted,"Permissions ou catégorie non confirmées")
+              return order(fresh,parent)
+          ordered=verify()
+          if ordered.index(cid)!=ordered.index(watch["id"])+1:
+              api("PATCH",base+"/channels",[{"id":cid,"position":watch["position"]+1}])
+              ordered=verify()
+          check(ordered.index(cid)==ordered.index(watch["id"])+1,"Position non confirmée")
+          check([i for i in ordered if i!=cid]==[i for i in order(channels,parent) if i!=cid],"Ordre relatif modifié")
+          check(confirm_roles()==roles_id,"Rôle modifié pendant le contrôle")
+          Path("receipt.pub").write_text("""-----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwOUZ+mgcPbGGJMdav/Xd
+          BRVdYKy57zE8I/O3RAPuojOezORRQSkn3D8x2fs2z1TLPsqY3wUPaQZT4K6ZK5LA
+          rxY5gKkT7n7s5fDR1vmQNd4YJPh7M4R1/V8H0U5mVwTFP3YagPJ5SI8NozBNxHMA
+          m0SZtp3qHJvSIKyIbZy/cSzTWvmq9KeztZZYUNZ9IfAQOgjjdI+ruxAepBb1bNTe
+          ZDnR5Ppoa5IW5bn2o+heWN3j8zi5qODng3YQAd4ZAnHQPrTTmeaduy8fwDh4P7v0
+          KVU08YmOqbmJxDr/ySMJhHQfh47oPCWrKRqQRYhhNautBA1/bPPfRcxgppTjQX7Z
+          1wIDAQAB
+          -----END PUBLIC KEY-----""")
+          cipher=subprocess.run(["openssl","pkeyutl","-encrypt","-pubin","-inkey","receipt.pub","-pkeyopt","rsa_padding_mode:oaep"],input=cid.encode(),stdout=subprocess.PIPE,check=True)
+          print("Vérification réussie")
+          print("RECEIPT",base64.b64encode(cipher.stdout).decode())
+          PY
