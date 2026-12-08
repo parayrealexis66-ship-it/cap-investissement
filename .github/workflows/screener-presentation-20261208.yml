@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   screener:
-    if: github.run_number == 1 && github.run_attempt == 1 && github.actor == github.repository_owner
+    if: github.run_number == 2 && github.run_attempt == 1 && github.actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -15,7 +15,49 @@ jobs:
         run: |
           node - <<'JS'
           const c = require('node:crypto');
-          if(!process.env.CAP) process.exit(1);
-          const key = c.createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b656e04220420','hex'),c.createHmac('sha256',process.env.CAP).update('screener-presentation-20261208').digest()]),format:'der',type:'pkcs8'});
-          console.log('CAP_PUBLIC_KEY='+c.createPublicKey(key).export({format:'der',type:'spki'}).toString('base64'));
+          const guild='1569800096953139321', targetName='📊・screener', context='screener-presentation-20261208', token=process.env.CAP;
+          let phase='initialisation';
+          const stop=()=>{throw Error('invalid')};
+          const verify=x=>{if(!x)stop()};
+          async function api(method,path,body){
+           const res=await fetch('https://discord.com/api/v10'+path,{method,headers:{Authorization:'Bot '+token,'Content-Type':'application/json','User-Agent':'DiscordBot (https://github.com/parayrealexis66-ship-it/cap-investissement, 1.0)'},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(9000)});
+           verify(res.ok);return await res.json();
+          }
+          const acl=x=>JSON.stringify(x.permission_overwrites.map(y=>[y.id,y.type,String(y.allow),String(y.deny)]).sort((a,b)=>a[0].localeCompare(b[0])));
+          async function main(){
+           verify(token);
+           const [pub,iv,tag,data]='MCowBQYDK2VuAyEAfADvKiKsEA3tQV1oif2XGkBqPqWcFdanDDRRu/DfCk0=.C68IxncRvtYIP3F8.DZoBcwWLrCiD+rBnXcnDHw==.4tNGxAJiQw9WhKAvRpuK0g80DZfQ0EFriPPAJmDsoKw4LeMVXhPyAkobJtazP79pyxP9cyobSvC97gEUP7eBcF17DK2Y+fHgT2dTyu+8Js3DSuHO76KvkZAByT829MyXa29f18IvJT+ziV943a4cEO1kyKIZmaCmnrHhavWjR4a0+xb+OXgBBPcfzEhNiLo+H4WlCssf6kVBOKBhUD5+tzIJx85NLH8ElM3JoJiSblsiK9biXexEGTg2eHz1kbxq5VkMgARMrKXeb577d4i9ytOt7agOj2ffNEMCoZZwvlJswdhxdb0NrpwDeYv+IMNaAbFORm4vNRROagpacITDT1LPotikAdb06fDd2Sa0WOuofjFPSEjagjE/+VGILJq5SbnsH7vQEGgCB59fHbqhH6HPHQnXyII4hBfroTvKKAy3aCpD2umfyda4GsNK1JHK4vw5IAngaHVuFAAfLgGNa7Ci/knLqIEwCKv+Vk+g8jcY2WECVn02J5kPlNDvTQa+p/Txry8SG09KVPP3kjNsaAuu0P3jN7T6iJRvENxMfCkz7QSKkieYDXBZ3kZ9Wy5Spx47EJtxoJCAt4QR7hCO3AtFHE8V5+Hsyd2o2xznFmdx102H0Tt/2jdWahfBmgqrprFY+qGPyb873RRpkRIw3O/POCZxzqpxo5OUJNxeRwBWU2JlOSP6+3RYN/Li2R3iS+f4K1hmOrBpLcbDv2lgf9RzbFOEK7pBj/IDzyBW2/7CiT38/t00f6Ev17dNg4HmohIHI4vUQS/04ES7uXmUIBMnyRPmsqzatvYBcn9+f5iZ5DpJmY0Jk5mCOpITRfzIoSVYwyx/cIN5V7sR/3QKGPkezH4i/afF1mNTg0lVkNQdMjBR27U+OqlQBF1ZLPv1d/srT3UXo3JEp6K9k796EoVNjGBN16RMTnmFBqH3NpOVhzrmqheyUbaxLwRBXPG746OHJDv+mK30ALPvty6fNqp3Ywnl3C/OOs2HRMOtL8bpnsWwm1AALXjdNI3cwMmfBtapCTL+OM0='.split('.').map(x=>Buffer.from(x,'base64'));
+           const privateKey=c.createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b656e04220420','hex'),c.createHmac('sha256',token).update(context).digest()]),format:'der',type:'pkcs8'});
+           const publicKey=c.createPublicKey({key:pub,format:'der',type:'spki'});
+           const key=Buffer.from(c.hkdfSync('sha256',c.diffieHellman({privateKey,publicKey}),Buffer.alloc(0),context,32));
+           const dec=c.createDecipheriv('aes-256-gcm',key,iv);
+           dec.setAAD(Buffer.from(context));dec.setAuthTag(tag);
+           const payload=JSON.parse(Buffer.concat([dec.update(data),dec.final()]));
+           const url=new URL(payload.url);
+           verify(url.protocol==='https:'&&url.hostname.endsWith('.chatgpt.site')&&url.pathname==='/'&&!url.search&&!url.hash&&/^\d{17,22}$/.test(payload.channel)&&typeof payload.msg==='string'&&payload.msg.length<1700&&payload.msg.includes('<'+payload.url+'>'));
+           phase='droits et emplacement';
+           const root='/guilds/'+guild;
+           const [roles,channels]=await Promise.all([api('GET',root+'/roles'),api('GET',root+'/channels')]);
+           const role=roles.filter(r=>r.name==='Abonné'&&!r.managed);verify(role.length===1&&!roles.some(r=>(BigInt(r.permissions)&8n)!==0n));
+           const watch=channels.filter(x=>x.type===0&&x.name.replace(/[^\p{L}]/gu,'').toLowerCase()==='watchlist');
+           const target=channels.filter(x=>x.type===0&&(x.name==='screener'||x.name===targetName));
+           verify(watch.length===1&&target.length===1&&target[0].id===payload.channel&&target[0].parent_id===watch[0].parent_id);
+           const ordered=channels.filter(x=>[0,5].includes(x.type)&&x.parent_id===watch[0].parent_id).sort((a,b)=>a.position-b.position||(BigInt(a.id)<BigInt(b.id)?-1:1));
+           verify(ordered[ordered.findIndex(x=>x.id===watch[0].id)+1]?.id===payload.channel);
+           const permitted=acl({permission_overwrites:[{id:guild,type:0,allow:'0',deny:'1024'},{id:role[0].id,type:0,allow:'68608',deny:'0'}]});
+           verify(acl(target[0])===permitted);
+           const path='/channels/'+payload.channel;
+           phase='renommage';
+           if(target[0].name!==targetName) await api('PATCH',path,{name:targetName});
+           const confirmed=await api('GET',path);
+           verify(confirmed.id===payload.channel&&confirmed.name===targetName&&confirmed.parent_id===watch[0].parent_id&&confirmed.position===target[0].position&&acl(confirmed)===permitted);
+           console.log('CAP_RENAME_VERIFIED');
+           phase='publication';
+           const post=await api('POST',path+'/messages',{content:payload.msg,allowed_mentions:{parse:[]},flags:4,nonce:'cap-screener-20261208',enforce_nonce:true});
+           verify(post.channel_id===payload.channel&&post.content===payload.msg);
+           const read=await api('GET',path+'/messages/'+post.id);
+           verify(read.channel_id===payload.channel&&read.content===payload.msg);
+           console.log('CAP_POST_VERIFIED');
+          }
+          main().catch(()=>{console.error('Étape non confirmée : '+phase);process.exitCode=1;});
           JS
