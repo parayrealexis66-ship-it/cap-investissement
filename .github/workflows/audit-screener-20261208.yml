@@ -1,0 +1,31 @@
+name: Audit accès screener
+on:
+  push:
+    branches: [audit-screener-20261208]
+    paths: ['.github/workflows/audit-screener-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          CAP: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python - <<'PY'
+          import os
+          from setup import API, normalized
+          api = API(os.environ["CAP"]).call
+          base = "/guilds/1569800096953139321"
+          roles = api("GET", base + "/roles")
+          for r in roles:
+              k = normalized(r["name"])
+              if "premium" in k or r.get("tags", {}).get("subscription_listing_id"):
+                  print("CANDIDAT",r["name"],r["id"],"abonnement natif",bool(r.get("tags",{}).get("subscription_listing_id")))
+              elif not r.get("managed"):
+                  print("ROLE",r["name"])
+          print("SCREENER",sum(normalized(c["name"])=="screener" for c in api("GET",base+"/channels")))
+          PY
