@@ -1,0 +1,38 @@
+name: Vérification ponctuelle du rôle CAP
+on:
+  push:
+    branches: [screener-verifier-role-20261208]
+    paths: ['.github/workflows/screener-verifier-role-20261208.yml']
+permissions: {}
+jobs:
+  verifier:
+    if: github.run_number == 1 && github.run_attempt == 1 && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          CAP: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, re, json, pathlib, tempfile, subprocess, base64, urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          try:
+              token = os.environ["CAP"]
+              if not token:
+                  raise ValueError()
+              req = urllib.request.Request("https://discord.com/api/v10/guilds/1569800096953139321/roles", headers={"Authorization":"Bot " + token, "User-Agent":"DiscordBot (https://github.com/parayrealexis66-ship-it/cap-investissement, 1.0)"}, method="GET")
+              with urllib.request.build_opener(NoRedirect).open(req, timeout=12) as res:
+                  data = json.loads(res.read(1048576))
+              roles = [x["id"] for x in data if x.get("name") == "Abonné" and not x.get("managed", False)]
+              if len(roles) != 1 or not re.fullmatch(r"[0-9]{17,22}", roles[0]):
+                  raise ValueError()
+              with tempfile.TemporaryDirectory() as d:
+                  k = pathlib.Path(d) / "key.pem"
+                  k.write_text("-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnD8RjsQHKdz3BJ4ddIyY\n81SrFHEeLUPOFe+P1Y79uPQinkogqxM9Nnsxv4bkih49FQsy0j2mWfrHnHsWsmzN\n6FDgU9P0wXX1CWTR+gZMqdJPBKpUQFOmXBnWXaDvOwbkjbFhxNo6Hj+SeNWFjFMh\nN9N4IS3HyHtK9FoydLf0ydkhEJjRSqATekdZGuseocmh4tJA/cJUiVg+yYQdAf0C\nJp7+z2bEpwCh9iSQAXe6CI8BUa6O2DsI2UiPBJIZiBGzMSeMKHm95wQVOZWL5Pwc\n57+cCE3DJjElU6WhCcaRWIUaU/KPGS1IulbU6QoXkBxMg1Dt7AZ1QtxiYTn8ysb+\n3wIDAQAB\n-----END PUBLIC KEY-----\n",encoding="ascii")
+                  sealed = subprocess.run(["openssl","pkeyutl","-encrypt","-pubin","-inkey",str(k),"-pkeyopt","rsa_padding_mode:oaep","-pkeyopt","rsa_oaep_md:sha256"],input=("cap-abonne-v1:" + roles[0]).encode("ascii"),capture_output=True,check=True)
+              print("CAP_ROLE_SEALED=" + base64.b64encode(sealed.stdout).decode("ascii"))
+          except Exception:
+              raise SystemExit("Vérification indisponible ou rôle non unique ; aucune modification.")
+          PY
