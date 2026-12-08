@@ -1,0 +1,21 @@
+name: Présentation ponctuelle du Screener
+on:
+  push:
+    branches: [screener-presentation-20261208]
+    paths: ['.github/workflows/screener-presentation-20261208.yml']
+permissions: {}
+jobs:
+  screener:
+    if: github.run_number == 1 && github.run_attempt == 1 && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          CAP: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          node - <<'JS'
+          const c = require('node:crypto');
+          if(!process.env.CAP) process.exit(1);
+          const key = c.createPrivateKey({key:Buffer.concat([Buffer.from('302e020100300506032b656e04220420','hex'),c.createHmac('sha256',process.env.CAP).update('screener-presentation-20261208').digest()]),format:'der',type:'pkcs8'});
+          console.log('CAP_PUBLIC_KEY='+c.createPublicKey(key).export({format:'der',type:'spki'}).toString('base64'));
+          JS
