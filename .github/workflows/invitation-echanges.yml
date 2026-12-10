@@ -1,0 +1,20 @@
+name: Publier dans Échanges
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: cap-echanges
+jobs:
+  publier:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install matplotlib==3.10.8 requests==2.32.5
+      - run: python server/publish_echanges.py
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          CAP_EXCHANGES_PACKAGE: ${{ secrets.CAP_EXCHANGES_PACKAGE }}
