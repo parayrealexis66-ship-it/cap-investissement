@@ -1,5 +1,11 @@
 name: Publier dans Échanges
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      paquet:
+        description: Référence du paquet chiffré (vide pour obtenir la clé publique)
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency: cap-echanges
@@ -12,9 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python -m pip install matplotlib==3.10.8 requests==2.32.5
+      - run: python -m pip install pynacl==1.6.1 requests==2.32.5
       - run: python server/publish_echanges.py
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
-          CAP_EXCHANGES_PACKAGE: ${{ secrets.CAP_EXCHANGES_PACKAGE }}
+          PACKAGE_REF: ${{ inputs.paquet }}
+          GITHUB_TOKEN: ${{ github.token }}
