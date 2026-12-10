@@ -1,51 +1,40 @@
 """Publish one private editorial package to the CAP exchanges channel."""
 import hashlib
-import io
+import base64
+import hmac
 import json
 import os
+import re
+import zlib
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import requests
+from nacl.public import PrivateKey, SealedBox
 
 from setup import API, SetupError, match, normalized, own_message
 
 
-def render(sheet):
-    cards = sheet["cards"]
-    rows = (len(cards) + 1) // 2
-    fig = plt.figure(figsize=(14, 1.5 + 2.45 * rows), facecolor="#f5f5ee")
-    fig.text(.035, .975, sheet["title"], va="top", fontsize=23, weight="bold", color="#174b42")
-    fig.text(.035, .932, sheet["subtitle"], va="top", fontsize=11)
-    grid = fig.add_gridspec(rows, 2, left=.025, right=.985, bottom=.045, top=.87, wspace=.06, hspace=.17)
-    for i, card in enumerate(cards):
-        panel = fig.add_subplot(grid[i // 2, i % 2])
-        panel.set(xticks=[], yticks=[], xlim=(0, 1), ylim=(0, 1))
-        for spine in panel.spines.values():
-            spine.set_color("#d3ded7")
-        panel.text(.025, .94, card[0], va="top", fontsize=14, weight="bold", color="#174b42")
-        panel.text(.025, .79, card[1], va="top", fontsize=9)
-        data = card[2]
-        palette = ["#147760", "#557e99", "#ce9458", "#947a9a", "#a9bb95", "#bea56f"]
-        ax = panel.inset_axes([.01, .05, .27, .61])
-        ax.pie([v[1] for v in data], colors=palette, startangle=90, counterclock=False,
-               wedgeprops={"width": .36, "edgecolor": "white"})
-        for j, (name, value, change) in enumerate(data):
-            y = .64 - j * min(.132, .56 / max(1, len(data)-1))
-            panel.text(.30, y, "●", color=palette[j], fontsize=11)
-            panel.text(.345, y, name, fontsize=10)
-            panel.text(.81, y, f"{value:g} %".replace(".", ","), ha="right", fontsize=10)
-            panel.text(.975, y, change, ha="right", fontsize=10)
-    out = io.BytesIO()
-    fig.savefig(out, format="png", dpi=150)
-    plt.close(fig)
-    return out.getvalue()
+def git_blob(sha):
+    if not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise SetupError("Référence de fichier invalide")
+    repo = os.environ["GITHUB_REPOSITORY"]
+    resp = requests.get(f"https://api.github.com/repos/{repo}/git/blobs/{sha}",
+                        headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"]}, timeout=30)
+    resp.raise_for_status()
+    return base64.b64decode(resp.json()["content"])
 
 
 def run():
-    data = json.loads(os.environ["CAP_EXCHANGES_PACKAGE"])
     token = os.environ["DISCORD_BOT_TOKEN"]
+    # Domain-separated key for this repository and destination only.
+    key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1", "sha256"))
+    ref = os.environ.get("PACKAGE_REF", "")
+    if not ref:
+        print("Clé publique de transmission :", bytes(key.public_key).hex())
+        return
+    chunks = json.loads(git_blob(ref))
+    if not isinstance(chunks, list) or not 1 <= len(chunks) <= 64:
+        raise SetupError("Manifeste invalide")
+    data = json.loads(zlib.decompress(SealedBox(key).decrypt(b"".join(git_blob(s) for s in chunks))))
     guild = os.environ["DISCORD_GUILD_ID"]
     api = API(token)
     if normalized(api.call("GET", "/guilds/" + guild)["name"]) != "capinvestissement":
@@ -55,13 +44,15 @@ def run():
         raise SetupError("Salon Échanges introuvable")
     cid = channel["id"]
     title, body = data["title"], data["body"]
-    if not (0 < len(title) <= 256 and 0 < len(body) <= 4096 and len(data["sheets"]) == 2):
+    if not (0 < len(title) <= 256 and 0 < len(body) <= 4096 and len(data["images"]) == 2):
         raise SetupError("Format des articles ou visuels invalide")
     marker = hashlib.sha256(("echanges/" + title).encode()).hexdigest()[:20]
     path = "/channels/" + cid + "/messages"
     bot = api.call("GET", "/users/@me")["id"]
     msg = own_message(api, cid, bot, (marker,))
-    files = [(f"CAP_{i+1}.png", render(sheet)) for i, sheet in enumerate(data["sheets"])]
+    files = [(f"CAP_{i+1}.png", base64.b64decode(image, validate=True)) for i, image in enumerate(data["images"])]
+    if any(not raw.startswith(b"\x89PNG\r\n\x1a\n") for _, raw in files):
+        raise SetupError("Pièce jointe PNG invalide")
     if not msg:
         payload = {"embeds": [{"title": title, "description": body, "color": 0x187660, "footer": {"text": marker}}],
                    "allowed_mentions": {"parse": []}, "nonce": marker, "enforce_nonce": True,
