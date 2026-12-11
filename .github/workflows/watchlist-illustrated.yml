@@ -1,0 +1,25 @@
+name: Publier la Watchlist illustrée CAP
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/watchlist-illustrated.yml']
+permissions:
+  contents: read
+concurrency: cap-watchlist
+jobs:
+  publier:
+    if: github.event.head_commit.message == 'Publier la Watchlist illustrée CAP'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install pynacl==1.6.1 requests==2.32.5
+      - working-directory: server
+        run: python -c "from editorial_pair import publish_watchlist; publish_watchlist()"
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          WATCHLIST_REF: 'c67bac0bb2d0a5d4f2cd2eb7a78345049b15eb86'
+          GITHUB_TOKEN: ${{ github.token }}
