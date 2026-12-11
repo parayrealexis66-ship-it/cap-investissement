@@ -1,0 +1,25 @@
+name: Publier le duo illustré CAP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/editorial-illustrated.yml']
+permissions:
+  contents: read
+concurrency: cap-editorial-pair
+jobs:
+  publier:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publier le duo illustré CAP')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install pynacl==1.6.1 requests==2.32.5
+      - run: python server/editorial_pair.py
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          PAIR_REF: '1273e73948cb59e48d9998fedd868b24d1983ff9'
+          GITHUB_TOKEN: ${{ github.token }}
