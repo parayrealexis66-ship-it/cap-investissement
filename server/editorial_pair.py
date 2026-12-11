@@ -1,9 +1,48 @@
 """Publish the approved journal entry and analysis in their respective channels."""
+import base64
 import hashlib
+import hmac
+import zlib
 import json
 import os
 
 from setup import API, SetupError, normalized, own_message
+
+
+def illustrated_pair(ref):
+    from publish_echanges import PrivateKey, SealedBox, git_blob
+
+    chunks = json.loads(git_blob(ref))
+    if not isinstance(chunks, list) or not 1 <= len(chunks) <= 64:
+        raise SetupError("Manifeste invalide")
+    token = os.environ["DISCORD_BOT_TOKEN"]
+    key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1", "sha256"))
+    ciphertext = b"".join(git_blob(chunk) for chunk in chunks)
+    package = json.loads(zlib.decompress(SealedBox(key).decrypt(ciphertext)))
+    names = ("Journalier.webp", "Mensuel.webp")
+    charts = []
+    for name, encoded in zip(names, package["images"], strict=True):
+        image = base64.b64decode(encoded, validate=True)
+        if image[:4] != b"RIFF" or image[8:12] != b"WEBP":
+            raise SetupError("Graphique WebP invalide")
+        charts.append((name, image))
+    return package["articles"], charts
+
+
+def send_charts(path, payload, charts):
+    import requests
+
+    payload["attachments"] = [{"id": i, "filename": name} for i, (name, _) in enumerate(charts)]
+    response = requests.post(
+        "https://discord.com/api/v10" + path,
+        headers={"Authorization": "Bot " + os.environ["DISCORD_BOT_TOKEN"]},
+        data={"payload_json": json.dumps(payload)},
+        files={f"files[{i}]": (name, data, "image/webp") for i, (name, data) in enumerate(charts)},
+        timeout=40, allow_redirects=False,
+    )
+    if response.status_code != 200:
+        raise SetupError(f"Envoi Discord HTTP {response.status_code}")
+    return response.json()
 
 
 def publish():
@@ -12,7 +51,11 @@ def publish():
     if normalized(api.call("GET", "/guilds/" + guild)["name"]) != "capinvestissement":
         raise SetupError("Serveur inattendu")
     analyses = os.environ.get("FUNDAMENTAL_ANALYSES")
-    articles = json.loads(analyses if analyses is not None else os.environ["EDITORIAL_PAIR"])
+    charts = []
+    if os.environ.get("PAIR_REF") and analyses is None:
+        articles, charts = illustrated_pair(os.environ["PAIR_REF"])
+    else:
+        articles = json.loads(analyses if analyses is not None else os.environ["EDITORIAL_PAIR"])
     if len(articles) != 2 or any(not (0 < len(a["body"]) <= 4096 and 0 < len(a["title"]) <= 256) for a in articles):
         raise SetupError("Format éditorial invalide")
     channels = api.call("GET", "/guilds/" + guild + "/channels")
@@ -44,10 +87,18 @@ def publish():
         message = own_message(api, channel["id"], bot["id"], (marker,))
         if not message:
             embed = {"title": article["title"], "description": article["body"], "color": 0x287557, "footer": {"text": marker}}
-            message = api.call("POST", path, {"embeds": [embed], "allowed_mentions": {"parse": []}, "nonce": marker, "enforce_nonce": True})
+            payload = {"embeds": [embed], "allowed_mentions": {"parse": []}, "nonce": marker, "enforce_nonce": True}
+            message = send_charts(path, payload, charts) if charts else api.call("POST", path, payload)
         receipt = api.call("GET", path + "/" + message["id"])
         if receipt["channel_id"] != channel["id"] or receipt["embeds"][0]["description"] != article["body"]:
             raise SetupError("Publication à vérifier")
+        if charts:
+            actual = sorted((a["filename"], a["size"]) for a in receipt["attachments"])
+            expected = sorted((name, len(data)) for name, data in charts)
+            if actual != expected or receipt["author"]["id"] != bot["id"] or receipt["embeds"][0]["title"] != article["title"]:
+                raise SetupError("Relecture des graphiques ou du titre à vérifier")
+            print("Texte et deux graphiques vérifiés", channel["id"], message["id"])
+            continue
         print("Article confirmé dans", channel["name"], "message", message["id"])
         if analyses is not None:
             print(f"https://discord.com/channels/{guild}/{channel['id']}/{message['id']}")
