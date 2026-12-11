@@ -6,10 +6,10 @@ import zlib
 import json
 import os
 
-from setup import API, SetupError, normalized, own_message
+from setup import API, SetupError, match, normalized, own_message
 
 
-def illustrated_pair(ref):
+def illustrated_package(ref, names):
     from publish_echanges import PrivateKey, SealedBox, git_blob
 
     chunks = json.loads(git_blob(ref))
@@ -19,7 +19,6 @@ def illustrated_pair(ref):
     key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1", "sha256"))
     ciphertext = b"".join(git_blob(chunk) for chunk in chunks)
     package = json.loads(zlib.decompress(SealedBox(key).decrypt(ciphertext)))
-    names = ("Journalier.webp", "Mensuel.webp")
     charts = []
     for name, encoded in zip(names, package["images"], strict=True):
         image = base64.b64decode(encoded, validate=True)
@@ -45,6 +44,47 @@ def send_charts(path, payload, charts):
     return response.json()
 
 
+def publish_watchlist():
+    api = API(os.environ["DISCORD_BOT_TOKEN"])
+    guild = os.environ["DISCORD_GUILD_ID"]
+    if normalized(api.call("GET", "/guilds/" + guild)["name"]) != "capinvestissement":
+        raise SetupError("Serveur inattendu")
+    channels = api.call("GET", "/guilds/" + guild + "/channels")
+    channel = match(channels, {"type": 0, "name": "watchlist"})
+    if not channel:
+        raise SetupError("Watchlist introuvable")
+
+    articles, charts = illustrated_package(os.environ["WATCHLIST_REF"], ("Journalier.webp",))
+    article, = articles
+    title, body = article["title"], article["body"]
+    if not (0 < len(title) <= 256 and 0 < len(body) <= 4096):
+        raise SetupError("Article invalide")
+    marker = hashlib.sha256(title.encode()).hexdigest()[:20]
+    bot_id = api.call("GET", "/users/@me")["id"]
+    cid = channel["id"]
+    path = "/channels/" + cid + "/messages"
+    message = own_message(api, cid, bot_id, (marker,))
+    if not message:
+        recent = api.call("GET", path + "?limit=100")
+        for item in recent:
+            if title in item.get("content", "") or any(e.get("title") == title for e in item.get("embeds", [])):
+                message = item
+                break
+    if not message:
+        embed = {"title": title, "description": body, "color": 0x287557, "footer": {"text": marker}}
+        payload = {"embeds": [embed], "allowed_mentions": {"parse": []}, "nonce": marker, "enforce_nonce": True}
+        message = send_charts(path, payload, charts)
+
+    receipt = api.call("GET", path + "/" + message["id"])
+    files = [(a["filename"], a["size"]) for a in receipt["attachments"]]
+    if (receipt["channel_id"] != cid or receipt["author"]["id"] != bot_id
+            or not receipt["embeds"] or receipt["embeds"][0].get("title") != title
+            or receipt["embeds"][0].get("description") != body
+            or files != [(name, len(data)) for name, data in charts]):
+        raise SetupError("Vérifier le message existant et sa pièce jointe")
+    print("Watchlist : texte et graphique vérifiés", cid, message["id"])
+
+
 def publish():
     api = API(os.environ["DISCORD_BOT_TOKEN"])
     guild = os.environ["DISCORD_GUILD_ID"]
@@ -53,7 +93,7 @@ def publish():
     analyses = os.environ.get("FUNDAMENTAL_ANALYSES")
     charts = []
     if os.environ.get("PAIR_REF") and analyses is None:
-        articles, charts = illustrated_pair(os.environ["PAIR_REF"])
+        articles, charts = illustrated_package(os.environ["PAIR_REF"], ("Journalier.webp", "Mensuel.webp"))
     else:
         articles = json.loads(analyses if analyses is not None else os.environ["EDITORIAL_PAIR"])
     if len(articles) != 2 or any(not (0 < len(a["body"]) <= 4096 and 0 < len(a["title"]) <= 256) for a in articles):
