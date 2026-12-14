@@ -1,0 +1,114 @@
+name: Relais privé des points hebdomadaires CAP
+on:
+  push:
+    branches: [main, 'test/cap-market-bot-2026-12-14']
+    paths: ['editions-privees/*/*.b64', '.github/workflows/cap-hebdo-prive.yml']
+permissions:
+  contents: read
+concurrency: cap-hebdo-prive
+jobs:
+  relayer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -m pip install --quiet 'PyNaCl==1.6.1'
+      - name: Vérifier puis publier au plus une fois
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          BASE_REVISION: ${{ github.event.before }}
+        run: |
+          PYTHONPATH=server python3 - <<'PY'
+          import base64, hashlib, hmac, json, os, re, subprocess
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          from nacl.public import PrivateKey, SealedBox
+          from setup import API, normalized
+
+          def stop(s):
+              raise SystemExit(s)
+
+          guild, cid = "1569800096953139321", "1569800216956371124"
+          api = API(os.environ["DISCORD_BOT_TOKEN"])
+          key = PrivateKey(hmac.digest(api.token.encode(), b"cap-investissement/market-weekly/sealedbox/v1", "sha256"))
+          bot = api.call("GET", "/users/@me")
+          ch = api.call("GET", f"/channels/{cid}")
+          if not bot.get("bot") or ch.get("guild_id") != guild or ch.get("id") != cid or ch.get("type") not in (0,5):
+              stop("Bot ou salon inattendu.")
+          route = f"/channels/{cid}/messages"
+          ref = os.environ["GITHUB_REF"]
+          before_revision = os.environ["BASE_REVISION"]
+          if not re.fullmatch(r"[a-f0-9]{40}", before_revision):
+              stop("Historique Git inattendu.")
+          files = subprocess.check_output(["git","diff","--name-only",before_revision,"HEAD"], text=True).splitlines()
+          if ref == "refs/heads/test/cap-market-bot-2026-12-14":
+              api.call("GET", route+"?limit=1")
+              print("Clé publique CAP hebdo :", bytes(key.public_key).hex())
+              print("Contrôle du salon et de l’historique réussi ; aucun envoi.")
+              raise SystemExit(0)
+          if ref != "refs/heads/main":
+              stop("Branche non autorisée.")
+          payloads = [x for x in files if re.fullmatch(r"editions-privees/(france-europe|us-asie)/\d{4}-\d{2}-\d{2}\.b64", x)]
+          if not payloads:
+              print("Aucun paquet daté : aucun envoi.")
+              raise SystemExit(0)
+          if len(payloads) != 1 or len(files) != 1:
+              stop("Un seul paquet par envoi.")
+          file = Path(payloads[0])
+          zone = file.parent.name
+          paris = ZoneInfo("Europe/Paris")
+          now = datetime.now(paris)
+          day = now.date()
+          opens = (9,15) if zone == "france-europe" else (15,30)
+          if file.stem != day.isoformat() or day.weekday() != 0 or (now.hour, now.minute) < opens:
+              stop("Hors créneau ou mauvais jour : aucun envoi.")
+          try:
+              packet = json.loads(SealedBox(key).decrypt(base64.b64decode(file.read_bytes().strip(), validate=True)))
+              if packet["date"] != day.isoformat() or packet["zone"] != zone:
+                  stop("Date ou zone du paquet inattendue.")
+              parts = packet["parts"]
+              if not isinstance(parts,list) or not 1 <= len(parts) <= 8 or not all(isinstance(s,str) and 20 <= len(s) <= 1750 for s in parts):
+                  stop("Format du paquet invalide.")
+          except (Exception,) as exc:
+              stop("Paquet chiffré non valide : aucun envoi.")
+          label = "France et Europe" if zone == "france-europe" else "États-Unis et Asie"
+          title = f"Point hebdo CAP Investissement : {label}"
+          expected = [f"**{title} · {day:%d/%m/%Y} ({i}/{len(parts)})**\n\n{s}" for i,s in enumerate(parts,1)]
+          if any(len(s.encode("utf-16-le"))//2 > 2000 for s in expected):
+              stop("Un bloc dépasse la limite Discord.")
+          existing = {}
+          before = ""
+          for _ in range(25):
+              page = api.call("GET", route + "?limit=100" + before)
+              for m in page:
+                  if datetime.fromisoformat(m["timestamp"]).astimezone(paris).date() != day:
+                      continue
+                  content = m.get("content","")
+                  if content in expected and m["author"]["id"] == bot["id"]:
+                      i = expected.index(content)
+                      if i in existing:
+                          stop("Doublon déjà présent : aucun nouvel envoi.")
+                      existing[i] = m["id"]
+                      continue
+                  headers = [content.split("\n",1)[0]] + [e.get("title","") for e in m.get("embeds",[])]
+                  if any(("pointhebdo" in (h:=normalized(t)) or "pointsemaine" in h) and (("franceeteurope" in h or "franceeurope" in h) if zone == "france-europe" else ("asie" in h and ("etatsunis" in h or "americ" in h))) for t in headers):
+                      stop("Édition équivalente déjà visible sous un autre format : aucun doublon. https://discord.com/channels/"+guild+"/"+cid+"/"+m["id"])
+              if len(page) < 100 or datetime.fromisoformat(page[-1]["timestamp"]).astimezone(paris).date() < day:
+                  break
+              before = "&before="+page[-1]["id"]
+          else:
+              stop("Historique incomplet : aucun envoi.")
+          for i, body in enumerate(expected):
+              mid = existing.get(i)
+              if not mid:
+                  nonce = hashlib.sha256(f"{zone}/{day}/{i}".encode()).hexdigest()[:23]
+                  mid = api.call("POST",route,{"content":body,"allowed_mentions":{"parse":[]},"flags":4,"enforce_nonce":True,"nonce":nonce})["id"]
+              read = api.call("GET",route+"/"+mid)
+              if read.get("content")!=body or read.get("author",{}).get("id")!=bot["id"] or read.get("channel_id")!=cid or read.get("mention_everyone"):
+                  stop("Relecture non conforme : arrêter et ne pas republier.")
+              print(f"Partie {i+1} relue : https://discord.com/channels/{guild}/{cid}/{mid}",flush=True)
+          PY
