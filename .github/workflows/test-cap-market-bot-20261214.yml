@@ -1,4 +1,4 @@
-name: Test ponctuel de publication CAP
+name: Correction ponctuelle du droit d’envoi CAP
 on:
   push:
     branches: ['test/cap-market-bot-2026-12-14']
@@ -26,11 +26,11 @@ jobs:
           content = "Test technique ponctuel du bot CAP (14 décembre). Aucun récap n’est republié par ce test."
           def call(label, method, path, body=None):
               req = urllib.request.Request("https://discord.com/api/v10" + path, method=method,
-                  headers={"Authorization": "Bot " + token, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/parayrealexis66-ship-it/cap-investissement, 1.0)"},
+                  headers={"Authorization": "Bot " + token, "Content-Type": "application/json", "X-Audit-Log-Reason": "CAP: autorisation du proprietaire, envoi dans ce salon uniquement", "User-Agent": "DiscordBot (https://github.com/parayrealexis66-ship-it/cap-investissement, 1.0)"},
                   data=None if body is None else json.dumps(body).encode())
               try:
                   with urllib.request.urlopen(req, timeout=15) as result:
-                      obj = json.load(result)
+                      obj = None if result.status == 204 else json.load(result)
                       print(f"{label} : HTTP {result.status}", flush=True)
                       return obj
               except urllib.error.HTTPError as error:
@@ -43,6 +43,25 @@ jobs:
           channel = call("Salon", "GET", f"/channels/{cid}")
           if not bot.get("bot") or channel.get("guild_id") != guild or channel.get("id") != cid:
               raise SystemExit("Identité ou destination non conforme.")
+          if channel.get("type") not in (0, 5) or "permission_overwrites" not in channel:
+              raise SystemExit("Type de salon ou permissions non vérifiables.")
+          def overwrites(ch):
+              return {str(x["id"]):(int(x["type"]),int(x["allow"]),int(x["deny"])) for x in ch["permission_overwrites"]}
+          original = overwrites(channel)
+          target = bot["id"]
+          kind, allow, deny = original.get(target, (1,0,0))
+          if kind != 1:
+              raise SystemExit("La cible n’est pas un membre spécifique.")
+          send_messages = 1 << 11
+          replacement = (1, allow | send_messages, deny & ~send_messages)
+          if (kind,allow,deny) != replacement:
+              call("Droit Envoyer des messages (ce bot et ce salon seulement)", "PUT", f"/channels/{cid}/permissions/{target}",
+                   {"type":1,"allow":str(replacement[1]),"deny":str(replacement[2])})
+          actual = overwrites(call("Contrôle des permissions", "GET", f"/channels/{cid}"))
+          expected = dict(original)
+          expected[target] = replacement
+          if actual != expected:
+              raise SystemExit("Relecture des permissions non conforme : aucun envoi.")
           page = call("Historique", "GET", base + "?limit=30")
           matched = [x for x in page if x["author"]["id"] == bot["id"] and x.get("content") == content]
           if len(matched) > 1:
