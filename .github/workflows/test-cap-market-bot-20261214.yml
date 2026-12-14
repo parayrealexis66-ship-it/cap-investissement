@@ -1,0 +1,59 @@
+name: Test ponctuel de publication CAP
+on:
+  push:
+    branches: ['test/cap-market-bot-2026-12-14']
+    paths: ['.github/workflows/test-cap-market-bot-20261214.yml']
+permissions: {}
+concurrency: test-cap-market-bot-20261214
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+    steps:
+      - name: Lire, envoyer une fois, relire
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          token = os.environ.get("DISCORD_BOT_TOKEN")
+          if not token:
+              raise SystemExit("Accès bot non configuré dans ce contexte.")
+          guild = "1569800096953139321"
+          cid = "1569800216956371124"
+          base = f"/channels/{cid}/messages"
+          content = "Test technique ponctuel du bot CAP (14 décembre). Aucun récap n’est republié par ce test."
+          def call(label, method, path, body=None):
+              req = urllib.request.Request("https://discord.com/api/v10" + path, method=method,
+                  headers={"Authorization": "Bot " + token, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://github.com/parayrealexis66-ship-it/cap-investissement, 1.0)"},
+                  data=None if body is None else json.dumps(body).encode())
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as result:
+                      obj = json.load(result)
+                      print(f"{label} : HTTP {result.status}", flush=True)
+                      return obj
+              except urllib.error.HTTPError as error:
+                  try:
+                      code = int(json.load(error).get("code", 0))
+                  except Exception:
+                      code = 0
+                  raise SystemExit(f"{label} : Discord HTTP {error.code}, code {code}. Arrêt sans nouvelle tentative.")
+          bot = call("Identité", "GET", "/users/@me")
+          channel = call("Salon", "GET", f"/channels/{cid}")
+          if not bot.get("bot") or channel.get("guild_id") != guild or channel.get("id") != cid:
+              raise SystemExit("Identité ou destination non conforme.")
+          page = call("Historique", "GET", base + "?limit=30")
+          matched = [x for x in page if x["author"]["id"] == bot["id"] and x.get("content") == content]
+          if len(matched) > 1:
+              raise SystemExit("Doublon présent, aucun envoi.")
+          if matched:
+              mid = matched[0]["id"]
+          else:
+              sent = call("Publication", "POST", base, {"content":content,"flags":4,"allowed_mentions":{"parse":[]},"enforce_nonce":True,"nonce":"cap-pilot-20261214"})
+              mid = sent["id"]
+          read = call("Relecture", "GET", f"{base}/{mid}")
+          if read.get("content") != content or read.get("author",{}).get("id") != bot["id"] or read.get("channel_id") != cid or read.get("mention_everyone"):
+              raise SystemExit("Relecture non conforme : ne pas renvoyer.")
+          print(f"Test relu : https://discord.com/channels/{guild}/{cid}/{mid}")
+          PY
