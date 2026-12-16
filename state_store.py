@@ -32,8 +32,8 @@ def state_document(content):
 
 
 def read_remote_state(remote):
-    sha = remote['sha']
-    if len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
+    sha = remote.get('sha', '')
+    if not isinstance(sha, str) or len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
         raise ValueError('Invalid state blob SHA')
     source = remote
     if remote.get('encoding') == 'none' and not remote.get('content'):
