@@ -17,7 +17,7 @@ on:
       - 'requirements.txt'
   workflow_dispatch:
   schedule:
-    - cron: '15,45 * * * *'
+    - cron: '17,47 * * * *'
 
 permissions:
   contents: write
