@@ -19,6 +19,11 @@ def illustrated_package(ref, names):
     key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1", "sha256"))
     ciphertext = b"".join(git_blob(chunk) for chunk in chunks)
     package = json.loads(zlib.decompress(SealedBox(key).decrypt(ciphertext)))
+    if names == ("Journalier.webp",) and package.get("monthly") is True:
+        count = len(package["images"])
+        if count not in (1, 2):
+            raise SetupError("Un ou deux graphiques mensuels attendus")
+        names = tuple(f"Mensuel-{i+1}.webp" for i in range(count))
     charts = []
     for name, encoded in zip(names, package["images"], strict=True):
         image = base64.b64decode(encoded, validate=True)
@@ -82,7 +87,7 @@ def publish_watchlist():
             or receipt["embeds"][0].get("description") != body
             or files != [(name, len(data)) for name, data in charts]):
         raise SetupError("Vérifier le message existant et sa pièce jointe")
-    print("Watchlist : texte et graphique vérifiés", cid, message["id"])
+    print("Watchlist : texte et graphiques vérifiés", cid, message["id"], len(files))
 
 
 def publish():
