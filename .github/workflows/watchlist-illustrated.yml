@@ -21,5 +21,5 @@ jobs:
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
-          WATCHLIST_REF: 'c67bac0bb2d0a5d4f2cd2eb7a78345049b15eb86'
+          WATCHLIST_REF: '6f3711789af243c15c6fb750830cbcca49514373'
           GITHUB_TOKEN: ${{ github.token }}
