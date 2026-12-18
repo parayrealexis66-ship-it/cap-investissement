@@ -1,0 +1,50 @@
+name: CAP Échanges ponctuel 20261218
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cap-echanges-20261218.yml']
+permissions:
+  contents: read
+concurrency: cap-echanges
+jobs:
+  publier:
+    if: github.run_number == 1 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install --quiet PyNaCl==1.6.1
+      - name: Envoi unique et relecture
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python3 - <<'PY'
+          import base64, hashlib, hmac, os
+          from nacl.public import PrivateKey, SealedBox
+          from setup import API, normalized
+          token = os.environ["DISCORD_BOT_TOKEN"]
+          api = API(token)
+          key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1","sha256"))
+          raw = SealedBox(key).decrypt(base64.b64decode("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"))
+          assert hashlib.sha256(raw).hexdigest() == "7c13fcf728b92bc9f7eb56f9ba205e06e2993073823165322e8bb5f55b1adfee"
+          body = raw.decode()
+          assert body.startswith("@everyone\n") and body.count("@")==1 and len(body.encode("utf-16-le"))<=4000
+          gid, cid = "1569800096953139321", "1569800097565249628"
+          bot = api.call("GET","/users/@me")
+          ch = api.call("GET","/channels/"+cid)
+          assert bot.get("bot") and ch["guild_id"]==gid and ch["id"]==cid and ch["type"]==0 and normalized(ch["name"])=="echanges"
+          route = "/channels/"+cid+"/messages"
+          recent = api.call("GET",route+"?limit=100")
+          assert recent, "Historique non disponible"
+          title = body.splitlines()[1]
+          for item in recent:
+              if normalized(title) in normalized(item.get("content","")):
+                  raise SystemExit("Sujet deja present, envoi suspendu.")
+          mid = api.call("POST",route,{"content":body,"allowed_mentions":{"parse":["everyone"]},"nonce":"7c13fcf728b92bc9f7eb56","enforce_nonce":True,"flags":4})["id"]
+          print("Recu",mid,flush=True)
+          msg = api.call("GET",route+"/"+mid)
+          assert msg["channel_id"]==cid and msg["author"]["id"]==bot["id"] and msg["content"]==body
+          print("Verifie https://discord.com/channels/"+gid+"/"+cid+"/"+mid,"mention_everyone",msg["mention_everyone"],flush=True)
+          PY
