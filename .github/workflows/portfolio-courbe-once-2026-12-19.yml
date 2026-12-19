@@ -22,7 +22,7 @@ jobs:
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
         run: |
           set -euo pipefail
-          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != 'e178a65270d887965a0a90470adbc0dce48d9dba' ]]; then
+          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != '786ea5d3fda179f1f007ae2dcd9bcb567043f637' ]]; then
             echo "Pas une installation initiale : aucune action."
             exit 0
           fi
@@ -80,59 +80,28 @@ jobs:
           require(len(parents)==1,'Catégorie Investir ensemble introuvable ou ambiguë.')
           parent=parents[0]
           targets=[c for c in allch if c['type']==0 and c['id']!=OLD and normalized(c['name'])==normalized(NAME)]
-          print('CAP-COUNT',len(allch),len(targets),flush=True)
-          def born(x):return (int(x)>>22)+1420070400000
-          for item in allch:
-              if item['id']==OLD:continue
-              if abs(born(item['id'])-1797710878000)<60000 or item in targets:
-                  print('CAP-CANDIDATE',item['id'],born(item['id']),item['type'],item.get('parent_id')==parent['id'],normalized(item['name'])==normalized(NAME),flush=True)
-          if not targets:
-              print('CAP-PARENT',bool(effective(parent,bot_member['roles'],bot['id'])&VIEW),bool(effective(parent,bot_member['roles'],bot['id'])&(1<<28)),flush=True)
-              try:
-                  events=api.call('GET',gp+'/audit-logs?action_type=10&limit=10')
-              except SetupError:
-                  print('CAP-AUDIT unavailable',flush=True)
-              else:
-                  for e in events['audit_log_entries']:
-                      if e.get('user_id')==bot['id'] and abs(born(e['id'])-1797710878000)<30000:
-                          print('CAP-CREATED',e['target_id'],born(e['target_id']),any(x.get('key')=='name' and normalized(x.get('new_value',''))==normalized(NAME) for x in e.get('changes',[])),flush=True)
-          require(len(targets)==1,'Salon introuvable ou ambigu dans la liste du serveur. Aucun changement.')
-          c=targets[0]
-          cid=c['id']
-          created=(int(cid)>>22)+1420070400000
-          print("CAP-TARGET",cid,created,flush=True)
-          require(abs(created-1797710878000)<30000 and c.get('parent_id')==parent['id'],'Identité ou catégorie non confirmée.')
-          ch='/channels/'+cid
-          def audit(c):
-              require(c.get('id')==cid and c.get('guild_id')==G and c.get('parent_id')==parent['id'] and c['type']==0 and normalized(c['name'])==normalized(NAME),'Mauvais salon')
-              p=effective(c,bot_member['roles'],bot['id'])
-              print('CAP-ACCESS',canread(c,dec),canread(c,abo),bool(effective(c,[])&VIEW),flush=True)
-              missing=[n for n,b in [('VIEW_CHANNEL',VIEW),('READ_MESSAGE_HISTORY',HISTORY),('SEND_MESSAGES',SEND),('PIN_MESSAGES',PIN)] if not p&b]
-              print('CAP-BOT',','.join(missing) or 'OK','manage_roles',bool(p&(1<<28)),flush=True)
-              require(not missing,'Droits locaux bot insuffisants.')
-              require(canread(c,dec) and canread(c,abo) and not effective(c,[])&VIEW,'Accès membres non conforme.')
-          audit(c)
-          audit(api.call('GET',ch))
-          messages=ch+'/messages'
-          page=api.call('GET',messages+'?limit=100')
-          require(len(page)<100,'Historique incomplet.')
-          found=[m for m in page if URL in m.get('content','') or 'Portefeuille Discord CAP Investissement' in m.get('content','')]
-          require(len(found)<=1 and all(m.get('content')==TEXT for m in found),'Message existant différent.')
-          if found:
-              msg=found[0]
-          else:
-              require(not any(m.get('type')==0 and not m.get('content') for m in page),'Historique illisible.')
-              nonce=hashlib.sha256((G+'/'+cid+'/cap-portfolio-link-v1').encode()).hexdigest()[:24]
-              msg=api.call('POST',messages,{'content':TEXT,'allowed_mentions':{'parse':[]},'flags':4,'nonce':nonce,'enforce_nonce':True})
-          mid=msg['id']
-          def reread():
-              m=api.call('GET',messages+'/'+mid)
-              require(m['channel_id']==cid and m['content']==TEXT and not m.get('attachments') and not m.get('mention_everyone'),'Message non conforme.')
-              return m
-          observed=reread()
-          print('CAP-READ',mid,flush=True)
-          if not observed.get('pinned'):
-              api.call('PUT',messages+'/pins/'+mid)
-          require(reread().get('pinned'),'Epingle non confirmee.')
-          print('CAP-PIN',cid,mid,flush=True)
+          def with_access(c):
+              obj=copy.deepcopy(c)
+              ow=obj.setdefault('permission_overwrites',[])
+              for rid in (dec,abo):
+                  if canread(obj,rid):continue
+                  o=next((x for x in ow if int(x['type'])==0 and x['id']==rid),None)
+                  if o is None:
+                      o={'id':rid,'type':0,'allow':'0','deny':'0'}
+                      ow.append(o)
+                  o['allow']=str(int(o['allow'])|READ)
+                  o['deny']=str(int(o['deny'])&~READ)
+              everyone=next((x for x in ow if int(x['type'])==0 and x['id']==G),None)
+              if effective(obj,[])&VIEW:
+                  if everyone is None:
+                      everyone={'id':G,'type':0,'allow':'0','deny':'0'}
+                      ow.append(everyone)
+                  everyone['allow']=str(int(everyone['allow'])&~VIEW)
+                  everyone['deny']=str(int(everyone['deny'])|VIEW)
+              return ow
+          model={'permission_overwrites':with_access(parent)}
+          print("CAP-MODEL",canread(model,dec),canread(model,abo),bool(effective(model,[])&VIEW))
+          p=effective(model,bot_member['roles'],bot['id'])
+          print('CAP-MISSING', [n for n,b in [('VIEW_CHANNEL',VIEW),('READ_MESSAGE_HISTORY',HISTORY),('SEND_MESSAGES',SEND),('PIN_MESSAGES',PIN)] if not p&b])
+          print('CAP-VISIBLE',len(targets))
           PY
