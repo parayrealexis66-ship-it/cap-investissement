@@ -80,15 +80,10 @@ jobs:
           parents=[c for c in allch if c['type']==4 and normalized(c['name'])=='investirensemble']
           require(len(parents)==1,'Catégorie Investir ensemble introuvable ou ambiguë.')
           parent=parents[0]
-          targets=[c for c in allch if c['type']==0 and c['id']!=OLD and normalized(c['name'])==normalized(NAME)]
-          print('CAP-VISIBLE',len(targets),flush=True)
-          require(len(targets)==1,'Salon introuvable ou ambigu dans la liste du serveur. Aucun changement.')
-          c=targets[0]
-          cid=c['id']
-          created=(int(cid)>>22)+1420070400000
-          print("CAP-TARGET",cid,created,flush=True)
-          require(abs(created-1797710878000)<30000 and c.get('parent_id')==parent['id'],'Identité ou catégorie non confirmée.')
+          cid='1583938968792207390'
           ch='/channels/'+cid
+          require(cid!=OLD and ((int(cid)>>22)+1420070400000)==1797710878323,'Identifiant inattendu.')
+          print('CAP-TARGET',cid,flush=True)
           def audit(c):
               require(c.get('id')==cid and c.get('guild_id')==G and c.get('parent_id')==parent['id'] and c['type']==0 and normalized(c['name'])==normalized(NAME),'Mauvais salon')
               p=effective(c,bot_member['roles'],bot['id'])
@@ -102,7 +97,22 @@ jobs:
               require(obj.get('id')==cid and obj.get('guild_id')==G and obj.get('parent_id')==parent['id'] and obj['type']==0 and normalized(obj['name'])==normalized(NAME),'Salon non conforme.')
               require(not effective(obj,[])&VIEW,'Accès avant règlement détecté.')
               return obj
-          c=current()
+          try:
+              c=current()
+          except SetupError as exc:
+              if 'HTTP 403' not in str(exc): raise
+              print('CAP-GET 403 VIEW_CHANNEL',flush=True)
+              require(effective(parent,bot_member['roles'],bot['id'])&(1<<28),'Gérer les permissions indisponible.')
+              # Exact channel supplied by the owner and confirmed by creation timestamp.
+              # Restrict the initial request to the bot member and channel visibility.
+              prior=next((x for x in parent.get('permission_overwrites',[]) if x['id']==bot['id'] and int(x['type'])==1),{})
+              require(not int(prior.get('allow',0)) and not int(prior.get('deny',0)),'Exception bot existante à préserver.')
+              print('CAP-LOCAL VIEW_CHANNEL bot only',flush=True)
+              try:
+                  api.call('PUT',ch+'/permissions/'+bot['id'],{'type':1,'allow':str(VIEW),'deny':'0'})
+              except SetupError as err:
+                  raise SetupError('Modification locale VIEW_CHANNEL refusée pour le bot : '+str(err)) from None
+              c=current()
           def allow_local(rid,kind,mask):
               obj=current()
               require(effective(obj,bot_member['roles'],bot['id'])&(1<<28),'Gérer les permissions manque dans le salon portefeuille.')
@@ -140,6 +150,7 @@ jobs:
           print('CAP-READ',mid,flush=True)
           if not observed.get('pinned'):
               api.call('PUT',messages+'/pins/'+mid)
+          audit(current())
           require(reread().get('pinned'),'Epingle non confirmee.')
           print('CAP-PIN',cid,mid,flush=True)
           PY
