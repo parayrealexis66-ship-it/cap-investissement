@@ -22,7 +22,7 @@ jobs:
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
         run: |
           set -euo pipefail
-          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != 'db225e022ffdfc183a84360d987470bacc3c66f0' ]]; then
+          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != 'e178a65270d887965a0a90470adbc0dce48d9dba' ]]; then
             echo "Pas une installation initiale : aucune action."
             exit 0
           fi
@@ -80,6 +80,22 @@ jobs:
           require(len(parents)==1,'Catégorie Investir ensemble introuvable ou ambiguë.')
           parent=parents[0]
           targets=[c for c in allch if c['type']==0 and c['id']!=OLD and normalized(c['name'])==normalized(NAME)]
+          print('CAP-COUNT',len(allch),len(targets),flush=True)
+          def born(x):return (int(x)>>22)+1420070400000
+          for item in allch:
+              if item['id']==OLD:continue
+              if abs(born(item['id'])-1797710878000)<60000 or item in targets:
+                  print('CAP-CANDIDATE',item['id'],born(item['id']),item['type'],item.get('parent_id')==parent['id'],normalized(item['name'])==normalized(NAME),flush=True)
+          if not targets:
+              print('CAP-PARENT',bool(effective(parent,bot_member['roles'],bot['id'])&VIEW),bool(effective(parent,bot_member['roles'],bot['id'])&(1<<28)),flush=True)
+              try:
+                  events=api.call('GET',gp+'/audit-logs?action_type=10&limit=10')
+              except SetupError:
+                  print('CAP-AUDIT unavailable',flush=True)
+              else:
+                  for e in events['audit_log_entries']:
+                      if e.get('user_id')==bot['id'] and abs(born(e['id'])-1797710878000)<30000:
+                          print('CAP-CREATED',e['target_id'],born(e['target_id']),any(x.get('key')=='name' and normalized(x.get('new_value',''))==normalized(NAME) for x in e.get('changes',[])),flush=True)
           require(len(targets)==1,'Salon introuvable ou ambigu dans la liste du serveur. Aucun changement.')
           c=targets[0]
           cid=c['id']
