@@ -22,7 +22,7 @@ jobs:
           DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
         run: |
           set -euo pipefail
-          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != 'eaa9fcda4afe2620d8cb9c763326c2832d1465d6' ]]; then
+          if [[ "$(git rev-parse HEAD^:'.github/workflows/portfolio-courbe-once-2026-12-19.yml')" != '5ce50d74ad559fa462ba09678da255205a6129c6' ]]; then
             echo "Pas une installation initiale : aucune action."
             exit 0
           fi
@@ -32,13 +32,13 @@ jobs:
           G='1569800096953139321'
           OLD='1574826009130180712'
           URL='https://alexis-parayre-portfolio-finance.packedtamarind2.chatgpt.site/#portefeuille-cap'
-          NAME='📊・mon-portefeuille'
+          NAME='📊・portefeuille-cap'
           TEXT=("**📊 Portefeuille Discord CAP Investissement**\n"
                 "Retrouvez la composition en pourcentage et la comparaison avec le S&P 500, "
                 "en euros, depuis le début du suivi. La date de clôture et la méthode figurent sur la page.\n\n"
                 +URL+"\n\n"
                 "Un suivi pédagogique, pas une recommandation. Les performances passées ne préjugent pas des performances futures.")
-          VIEW=1<<10; HISTORY=1<<16; SEND=1<<11; ADMIN=1<<3
+          VIEW=1<<10; HISTORY=1<<16; SEND=1<<11; MANAGE_MESSAGES=1<<13; PIN=1<<51; ADMIN=1<<3
           READ=VIEW|HISTORY
           def require(ok,msg):
               if not ok: raise SetupError(msg)
@@ -83,7 +83,7 @@ jobs:
           parents=[c for c in allch if c['type']==4 and normalized(c['name'])=='investirensemble']
           require(len(parents)==1,'Catégorie Investir ensemble introuvable ou ambiguë.')
           parent=parents[0]
-          targets=[c for c in allch if c['type']==0 and (c['id']==OLD or normalized(c['name']) in {'monportefeuille','portefeuillecap','portefeuillediscord'})]
+          targets=[c for c in allch if c['type']==0 and c['id']!=OLD and normalized(c['name'])==normalized(NAME)]
           require(len(targets)<=1,'Plusieurs salons possibles ; aucune modification pour éviter un doublon.')
           def with_access(c):
               obj=copy.deepcopy(c)
@@ -96,11 +96,18 @@ jobs:
                       ow.append(o)
                   o['allow']=str(int(o['allow'])|READ)
                   o['deny']=str(int(o['deny'])&~READ)
+              everyone=next((x for x in ow if int(x['type'])==0 and x['id']==G),None)
+              if effective(obj,[])&VIEW:
+                  if everyone is None:
+                      everyone={'id':G,'type':0,'allow':'0','deny':'0'}
+                      ow.append(everyone)
+                  everyone['allow']=str(int(everyone['allow'])&~VIEW)
+                  everyone['deny']=str(int(everyone['deny'])|VIEW)
               return ow
           if not targets:
               fresh=api.call('POST',gp+'/channels',{'name':NAME,'type':0,'parent_id':parent['id'],'topic':'Composition et performance du portefeuille Discord CAP. Contenu pédagogique en lecture libre pour les membres.','permission_overwrites':with_access(parent)})
               cid=fresh['id']
-              print('Salon créé sous Investir ensemble',flush=True)
+              print('Nouveau salon créé sous Investir ensemble',flush=True)
           else:
               c=targets[0];cid=c['id']; route=f'/channels/{cid}'
               c=api.call('GET',route)
@@ -110,15 +117,16 @@ jobs:
                   require(c.get('parent_id') is None or any(x['id']==c['parent_id'] and x['type']==4 for x in allch),'Catégorie source inconnue.')
                   changes['parent_id']=parent['id']
                   changes['lock_permissions']=False
-              if not all(canread(c,r) for r in (dec,abo)):
+              if not all(canread(c,r) for r in (dec,abo)) or effective(c,[])&VIEW:
                   require(not api.call('GET',route+'/messages?limit=1'),'Historique présent dans un salon à visibilité restreinte : accès non élargi.')
                   changes['permission_overwrites']=with_access(c)
               if changes:api.call('PATCH',route,changes)
-              print('Salon existant réutilisé',flush=True)
+              print('Le nouveau salon existe déjà et a été réutilisé',flush=True)
           ch=f'/channels/{cid}'
           c=api.call('GET',ch)
           require(c.get('guild_id')==G and c.get('parent_id')==parent['id'] and c.get('type')==0,'Emplacement final non confirmé.')
           require(all(canread(c,x) for x in (dec,abo)), 'Lecture Membre confirmé et Abonné non confirmée.')
+          require(not effective(c,[])&VIEW,'Salon visible avant la validation du règlement : aucun envoi.')
           print('Salon vérifié pour Membre confirmé et Abonné : https://discord.com/channels/'+G+'/'+cid,flush=True)
           require(effective(c,bot_member['roles'],bot['id'])&(READ|SEND)==(READ|SEND),'Le bot ne peut pas lire et publier dans ce salon.')
           messages=ch+'/messages'
