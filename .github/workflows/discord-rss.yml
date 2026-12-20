@@ -43,8 +43,23 @@ jobs:
       - name: Vérifier le traitement des actualités
         run: python -m unittest -v
 
+      - name: Contrôler le portefeuille en lecture seule
+        if: github.event_name == 'push'
+        env:
+          CAP_PORTFOLIO: '1'
+        run: |
+          python - <<'PY'
+          from editorial import watchlist_from_env
+          from rss_to_discord import tracked_searches
+          groups = watchlist_from_env()
+          sources = tracked_searches({'url':'https://news.google.com/rss/search?q=cap'})
+          assert groups and len(sources) == len(groups)
+          print("Ciblage vérifié",len(groups))
+          PY
+
       - name: Vérifier la présence du secret Discord
         id: webhook
+        if: github.event_name != 'push'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
@@ -65,7 +80,9 @@ jobs:
           PY
 
       - name: Vérifier les sources en attendant le webhook
-        if: steps.webhook.outputs.ready != 'true'
+        if: github.event_name != 'push' && steps.webhook.outputs.ready != 'true'
+        env:
+          CAP_PORTFOLIO: '1'
         run: python rss_to_discord.py --check
 
       - name: Retrouver les actualités déjà envoyées
@@ -88,8 +105,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DEEPL_API_KEY: ${{ secrets.DEEPL_API_KEY }}
-          WATCHLIST: ${{ secrets.WATCHLIST }}
-          WATCHLIST_EXTRA: ${{ secrets.WATCHLIST_EXTRA }}
+          CAP_PORTFOLIO: '1'
         run: python rss_to_discord.py
 
       - name: Conserver les envois confirmés

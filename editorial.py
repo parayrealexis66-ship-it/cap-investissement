@@ -1,4 +1,7 @@
-"""Local editorial rules. Private watchlist is read only from an Actions secret."""
+"""Local editorial rules. Use a single portfolio snapshot per news run."""
+import html
+import urllib.request
+from functools import lru_cache
 import os
 import re
 import unicodedata
@@ -8,9 +11,55 @@ def normalized(text):
     return ''.join(c for c in unicodedata.normalize('NFKD', text.casefold()) if not unicodedata.combining(c))
 
 
+
+PORTFOLIO = "https://alexis-parayre-portfolio-finance.packedtamarind2.chatgpt.site/"
+ALIASES = {
+    'robinhood': ('Robinhood Markets', '$HOOD', 'NASDAQ:HOOD'),
+    'nvidia': ('NVDA',),
+    'sandisk': ('SNDK', 'San Disk'),
+    'nexans': ('$NEX', 'EPA:NEX'),
+    'constellation energy': ('CEG', 'Constellation Energy Corporation'),
+}
+
+
+def portfolio_groups(page):
+    # Restrict extraction to the composition table, never the personal portfolio or benchmark.
+    section = page.split('id="portefeuille-cap"', 1)[1].split('</section>', 1)[0]
+    table = section.split('<table class="capfolioTable">', 1)[1].split('</table>', 1)[0]
+    if '<th scope="col">Poids</th>' not in table or '</tbody>' not in table:
+        raise ValueError('Tableau CAP incomplet')
+    result = {}
+    for row in table.split('<tbody>', 1)[1].split('</tbody>', 1)[0].split('<tr>')[1:]:
+        label = row.split('</th>', 1)[0].split('<small', 1)[0]
+        name = html.unescape(re.sub('<[^>]+>', '', label)).strip()
+        weight = re.search(r'<td>\s*(\d+(?:[.,]\d+)?)\s*%</td>', row)
+        if not weight or not re.fullmatch(r"[\w &.'’()+/-]{1,90}", name):
+            raise ValueError('Ligne CAP invalide')
+        if float(weight[1].replace(',', '.')) > 0:
+            key = normalized(name)
+            result[key] = (name, *ALIASES.get(key, ()))
+    return list(result.values())
+
+
+@lru_cache(maxsize=1)
+def live_groups():
+    try:
+        req = urllib.request.Request(PORTFOLIO, headers={'Cache-Control': 'no-cache', 'User-Agent': 'CAP-Discord-RSS/1.0'})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            if response.geturl().rstrip('/') != PORTFOLIO.rstrip('/'):
+                raise ValueError('Redirection')
+            groups = portfolio_groups(response.read(2000000).decode('utf-8'))
+    except (OSError, ValueError, IndexError) as err:
+        print('::warning::Portefeuille CAP indisponible, entreprises suspendues', getattr(err,'code',type(err).__name__))
+        return []
+    print('Portefeuille CAP synchronisé, lignes actives', len(groups))
+    return groups
+
 def watchlist_from_env():
+    if os.getenv('CAP_PORTFOLIO') == '1':
+        return live_groups()
     # One company per line; aliases on the same line separated by |.
-    defaults = [('Robinhood', 'Robinhood Markets'), ('Eramet',)]
+    defaults = []
     settings = '\n'.join(os.environ.get(key, '') for key in ('WATCHLIST', 'WATCHLIST_EXTRA'))
     for line in re.split(r'[\n,;]+', settings):
         aliases = tuple(dict.fromkeys(alias.strip() for alias in line.split('|') if alias.strip()))

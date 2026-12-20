@@ -19,13 +19,13 @@ def execution_summary(available, watchlist, state, status, sent=0, images=0):
         f'- Résultat : {status}',
         f'- Sources chargées : {len(available)}',
         f'- Articles lus : {sum(len(entries) for _, entries in available)}',
-        f'- Ciblage entreprises : {"actif" if watchlist else "inactif — secret WATCHLIST manquant ou vide"}',
+        f'- Ciblage entreprises : {"actif" if watchlist else "inactif — aucune position disponible"}',
         f'- Informations confirmées par Discord pendant ce passage : {sent}',
         f'- Images confirmées pendant ce passage : {images}',
         f'- Compteur quotidien : {state.get("daily", {}).get("count", 0)}/{rss.MAX_DAILY_MESSAGES}',
     ]
     if not watchlist:
-        lines += ['', 'Ajouter `WATCHLIST` dans Settings → Secrets and variables → Actions pour activer les actualités des entreprises suivies. La liste reste confidentielle.']
+        lines += ['', 'Vérifier la composition du portefeuille CAP. Le suivi macro reste actif.']
     with open(path, 'a', encoding='utf-8') as output:
         output.write('\n'.join(lines) + '\n')
 

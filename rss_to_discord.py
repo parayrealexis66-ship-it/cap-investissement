@@ -377,7 +377,7 @@ def main(argv=None):
     print(f"Publication terminée : {sent} actualité(s) envoyée(s).")
     write_summary(["## Flux Discord opérationnel", f"{sent} actualité(s) envoyée(s) ; {len(available)}/{len(searches)} sources disponibles.",
                    f"Plafond : {MAX_DAILY_MESSAGES} actualités/jour (heure de Paris).",
-                   "Contrôle prévu deux fois par heure (minutes 15 et 45), sous réserve des délais de GitHub."])
+                   "Contrôle prévu deux fois par heure (minutes 17 et 47), sous réserve des délais de GitHub."])
     return 1 if failures else 0
 
 

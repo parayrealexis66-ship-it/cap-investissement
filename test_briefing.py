@@ -197,3 +197,19 @@ class BriefingTests(unittest.TestCase):
             self.assertIn(item['title'],content)
             self.assertIn('[Lire la source](<https://example.org/a>)',content)
             self.assertNotIn('Ouvre les images',content)
+
+class PortfolioTest(unittest.TestCase):
+    def test_purchase_sale_and_no_private_fallback(self):
+        import editorial
+        def snapshot(positions):
+            rows = ''.join(f'<tr><th scope="row"><i></i>{name}<small>Suivi</small></th><td>{weight} %</td></tr>' for name, weight in positions)
+            return editorial.portfolio_groups('<section id="portefeuille-cap"><table class="capfolioTable"><th scope="col">Poids</th><tbody>'+rows+'</tbody></table></section>')
+        first = snapshot([('Exemple Durable','100')])
+        next_day = snapshot([('Exemple Durable','0,00'),('Autre Groupe','100')])
+        item = {'title':'Exemple Durable publie ses résultats'}
+        self.assertTrue(classify(item, first))
+        self.assertIsNone(classify(item, next_day))
+        self.assertTrue(classify({'title':'Autre Groupe annonce un contrat'}, next_day))
+        self.assertTrue(classify({'title':'La BCE maintient ses taux'}, []))
+        with patch.dict('os.environ',{'CAP_PORTFOLIO':'1','WATCHLIST':'Exemple Durable'}), patch('editorial.live_groups',return_value=[]):
+            self.assertEqual(editorial.watchlist_from_env(),[])
