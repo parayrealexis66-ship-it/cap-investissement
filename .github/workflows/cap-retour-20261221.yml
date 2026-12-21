@@ -1,0 +1,37 @@
+name: CAP retour ponctuel 20261221
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cap-retour-20261221.yml']
+permissions:
+  contents: read
+concurrency: cap-retour-20261221
+jobs:
+  retour:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install --quiet PyNaCl==1.6.1
+      - name: Controle CAP
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          PYTHONPATH=server python3 - <<'PY'
+          import base64, hmac, os, json
+          from nacl.public import PrivateKey, SealedBox
+          from setup import API, normalized
+          token = os.environ["DISCORD_BOT_TOKEN"]
+          api = API(token)
+          key = PrivateKey(hmac.digest(token.encode(), b"cap-investissement/echanges/sealedbox/v1","sha256"))
+          guild = "1569800096953139321"
+          cid = "1576122630832914482"
+          chan = api.call("GET", "/channels/"+cid)
+          assert chan["guild_id"] == guild and chan["type"] == 0 and normalized(chan["name"]) == "vosflops"
+          threads = api.call("GET", "/guilds/"+guild+"/threads/active")["threads"]
+          chapters = [t for t in threads if t.get("parent_id")=="1577354916010397837" and ("11" in t["name"] or "psycholog" in normalized(t["name"]))]
+          print("PUBLICKEY",bytes(key.public_key).hex())
+          print("CHAPTERS",[t["id"] for t in chapters])
+          PY
