@@ -42,6 +42,24 @@ class RssBehaviourTests(unittest.TestCase):
         with self.assertRaises(rss.FeedError):
             rss.parse_feed(b'<html>Temporarily unavailable</html>', 'A')
 
+    def test_tradingview_is_excluded_before_the_article_enters_the_feed(self):
+        xml = b"""<rss><channel>
+        <item><title>A</title><link>https://news.google.com/rss/articles/a</link><source url="https://fr.tradingview.com">TradingView</source></item>
+        <item><title>B</title><link>https://www.tradingview.com/news/b</link><source>Other</source></item>
+        <item><title>C</title><link>https://news.google.com/rss/articles/c</link><source url="https://fr.tradingview.com">TV</source></item>
+        <item><title>D</title><link>https://example.org/d</link><source>Other publisher</source></item>
+        </channel></rss>"""
+        self.assertEqual([x["title"] for x in rss.parse_feed(xml, "Search")], ["D"])
+
+    def test_google_query_prefers_alternative_publishers_without_resetting_state(self):
+        from urllib.parse import urlsplit, parse_qs
+        original = "https://news.google.com/rss/search?q=NVDA&hl=fr&gl=FR"
+        updated = rss.news_request_url(original)
+        self.assertEqual(parse_qs(urlsplit(updated).query),
+                         {"q": ["NVDA -site:tradingview.com"], "hl": ["fr"], "gl": ["FR"]})
+        self.assertEqual(rss.news_request_url(updated), updated)
+        self.assertEqual(rss.news_request_url(self.feed["url"]), self.feed["url"])
+
     def test_backlog_is_preserved_then_deduplicated(self):
         entries = [self.item(str(i), hours=i + 1) for i in range(3)]
         with patch.object(rss, 'discord_post') as post:

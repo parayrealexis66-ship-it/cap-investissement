@@ -95,6 +95,33 @@ def parse_date(value):
     return parsed.astimezone(UTC)
 
 
+def is_tradingview(item):
+    """Suppress this unreliable syndication source, including Google RSS wrappers."""
+    source = re.sub(r"[^a-z0-9]", "", item.get("source", "").casefold())
+    if source.startswith("tradingview") or source.endswith("tradingview"):
+        return True
+    for value in (item.get("link", ""), item.get("source_url", "")):
+        try:
+            host = (urllib.parse.urlsplit(value).hostname or "").casefold().rstrip(".")
+        except ValueError:
+            continue
+        if host == "tradingview.com" or host.endswith(".tradingview.com"):
+            return True
+    return False
+
+
+def news_request_url(url):
+    """Ask Google for other publishers without changing the saved feed identity."""
+    parts = urllib.parse.urlsplit(url)
+    if (parts.hostname, parts.path) != ("news.google.com", "/rss/search"):
+        return url
+    params = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    params = [(key, value + " -site:tradingview.com"
+               if key == "q" and "-site:tradingview.com" not in value else value)
+              for key, value in params]
+    return parts._replace(query=urllib.parse.urlencode(params)).geturl()
+
+
 def parse_feed(xml_bytes, feed_name):
     root = ET.fromstring(xml_bytes)
     if local_name(root) not in {"rss", "feed", "rdf"}:
@@ -109,6 +136,10 @@ def parse_feed(xml_bytes, feed_name):
         published = parse_date(child_text(element, ("pubdate", "published", "date", "updated")))
         if title and link:
             source = child_text(element, ("source",)) or feed_name
+            source_url = next((child.attrib.get("url", "") for child in element
+                               if local_name(child) == "source"), "")
+            if is_tradingview({"source": source, "link": link, "source_url": source_url}):
+                continue
             suffix = " - " + source
             if title.endswith(suffix):
                 title = title[:-len(suffix)]
@@ -119,7 +150,7 @@ def parse_feed(xml_bytes, feed_name):
 
 
 def fetch_feed(feed):
-    request = urllib.request.Request(feed["url"], headers={
+    request = urllib.request.Request(news_request_url(feed["url"]), headers={
         "User-Agent": "CapInvestissementRSS/1.1 (RSS reader)",
         "Accept": "application/rss+xml,application/atom+xml,application/xml,text/xml",
     })
@@ -261,7 +292,7 @@ def publish_entries(feed, entries, state, endpoint, now):
         if item["id"] in seen or (item["published"] and item["published"] > now):
             continue
         key = canonical_key(item['link'])
-        if key in article_keys or not matches_filter(feed, item) or (item['published'] and item['published'] < now - timedelta(hours=MAX_AGE_HOURS)):
+        if is_tradingview(item) or key in article_keys or not matches_filter(feed, item) or (item['published'] and item['published'] < now - timedelta(hours=MAX_AGE_HOURS)):
             seen[item['id']] = stamp
             continue
         if sent >= MAX_ITEMS_PER_FEED or daily['count'] >= MAX_DAILY_MESSAGES:

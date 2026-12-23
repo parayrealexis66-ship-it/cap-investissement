@@ -57,6 +57,13 @@ class BriefingTests(unittest.TestCase):
     def test_macro_risk_is_not_stated_as_confirmed_crash(self):
         self.assertEqual(classify(self.item('Une bulle sur les marchés ?'),[])['topic'],'RISQUE ÉVOQUÉ')
         self.assertEqual(classify(self.item('La BCE maintient ses taux directeurs'),[])['topic'],'TAUX · ANALYSE / ANTICIPATIONS')
+    def test_tradingview_never_consumes_slot_or_blocks_replacement(self):
+        bad=dict(self.item("Example Inc publie ses résultats","a"), source="TradingView",
+                 link="https://news.google.com/rss/articles/a")
+        good=self.item("Example Inc publie ses résultats","b")
+        selected=select([(self.feed,[bad,good])],self.state,self.now,self.watch)
+        self.assertEqual([x["id"] for x in selected],["b"])
+
     def test_company_priority_and_one_macro_per_brief(self):
         items=[self.item('Crise bancaire en vue','a'),self.item('La BCE baisse ses taux','b'),self.item('Example Inc publie ses résultats','c')]
         selected=select([(self.feed,items)],self.state,self.now,self.watch)
@@ -138,6 +145,18 @@ class BriefingTests(unittest.TestCase):
             post.assert_called_once()
             self.assertIn('11/11/2026', post.call_args.args[1])
             self.assertIn('https://example.org/a', post.call_args.args[1])
+
+    def test_close_uses_other_publisher_instead_of_tradingview(self):
+        now = self.now.replace(hour=22)
+        other = dict(self.item("Wall Street termine en hausse","good"),
+                     published=now-timedelta(minutes=20))
+        tv = dict(other, source="TradingView", id="bad", link="https://news.google.com/rss/articles/bad",
+                  published=now-timedelta(minutes=5))
+        with patch.object(rss,"save_state"), patch.object(rss,"discord_post") as post:
+            publish_close([(dict(self.feed,kind="close"),[tv,other])],self.state,"endpoint",now)
+            post.assert_called_once()
+            self.assertIn("https://example.org/good",post.call_args.args[1])
+            self.assertNotIn("TradingView", post.call_args.args[1])
 
     def test_same_headline_across_sources_deduplicated(self):
         a=self.item('Example Inc annonce ses résultats','a');b=self.item(a['title'],'b')

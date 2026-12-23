@@ -55,6 +55,8 @@ def select(available,state,now,watchlist):
         for item in entries:
             published=item['published']
             if item['id'] in f['seen']:continue
+            if rss.is_tradingview(item):
+                continue
             if published is None or published<now-timedelta(hours=24 if not f['initialized'] else rss.MAX_AGE_HOURS):
                 f['seen'][item['id']]=now.isoformat();continue
             if published>now:continue
@@ -113,7 +115,7 @@ def publish_close(available, state, endpoint, now):
         if feed.get('kind') != 'close':
             continue
         for item in entries:
-            if item.get('language', 'fr') != 'fr' or not item['published'] or item['published'] > now:
+            if rss.is_tradingview(item) or item.get('language', 'fr') != 'fr' or not item['published'] or item['published'] > now:
                 continue
             published = item['published'].astimezone(new_york)
             if published.date() != local.date() or published < close:
