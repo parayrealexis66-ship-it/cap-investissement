@@ -34,12 +34,16 @@ READ_ONLY_RULES = (
     + LEGACY_READ_ONLY_RULES.split("\n", 1)[1].split("\nPour ouvrir Échanges", 1)[0]
 )
 DISCOVERY_GUILD = "1569800096953139321"
-DISCOVERY_END = datetime(2027, 1, 1, tzinfo=ZoneInfo("Europe/Paris"))
+# Alexis a reporté la bascule le 27 décembre 2026 ; aucun nouveau terme fixé.
+# Renseigner une date consciente du fuseau Europe/Paris uniquement après validation.
+DISCOVERY_END = None
 
 
 def discovery_active(guild_id, now=None):
-    """Stop granting new discovery access at the agreed launch boundary."""
-    return str(guild_id) == DISCOVERY_GUILD and (now or datetime.now(DISCOVERY_END.tzinfo)) < DISCOVERY_END
+    """Keep CAP discovery open until an explicitly agreed launch boundary."""
+    if str(guild_id) != DISCOVERY_GUILD:
+        return False
+    return DISCOVERY_END is None or (now or datetime.now(DISCOVERY_END.tzinfo)) < DISCOVERY_END
 
 
 ACCEPTED = {"jeconfirme", "ouijeconfirme", "jailuetjaccepte"}
